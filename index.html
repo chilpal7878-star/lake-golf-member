@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>레이크프리미엄골프아카데미 회원관리</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<script>
+(function () {
+  var search = window.location.search || '';
+  var hash = window.location.hash || '';
+  var isCheckin = /(?:^|[?&])mode=checkin(?:&|$)/.test(search) || search.indexOf('mode=checkin') >= 0;
+  var target = isCheckin ? 'checkin.html' : 'admin.html';
+  window.location.replace(target + search + hash);
+})();
+</script>
+</head>
+<body style="font-family:sans-serif;padding:24px">
+<p>이동 중… <a href="admin.html">회원관리</a> · <a href="checkin.html">출석 키오스크</a></p>
+</body>
+</html>

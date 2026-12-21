@@ -1,0 +1,102 @@
+# ⛳ 레이크프리미엄골프아카데미 회원관리 (Supabase · GitHub Pages)
+
+기존 구글 시트 + Apps Script(`golf-gym-sample/` v10.19) 회원관리 앱을 **Supabase(서울 프로젝트 `ycwupnkpbkvjnzvpdnex`) + GitHub Pages**로 옮긴 버전입니다.
+레이크프리미엄골프아카데미 회원관리 앱(회원·수강권·락커 228칸·출석 키오스크·통합결제·매출/통계·수입지출·상품/가격·강사)의 모든 기능을 그대로 유지합니다.
+
+- 회원관리: `index.html` → `admin.html` (관리자 PIN 잠금)
+- 출석 키오스크: `index.html?mode=checkin` → `checkin.html` (또는 `checkin.html` 직접)
+- 공용 코어: `app-core.js` (Supabase RPC 호출 + 화면용 뷰 계산)
+- DB 스키마: `supabase/schema.sql` · 배포 도우미: `supabase/deploy.py` · E2E 테스트: `supabase/test_e2e.py`
+- 회원 데이터 초기화: `supabase/reset_members.sql`
+
+## 1. 레슨 예약 앱(`lake-golf-lesson`)과 100% 분리
+
+- 테이블·함수는 **전부 `gm_*`** 입니다. 레슨 앱의 `pros` / `bookings` / `cancellations` / `blocked_slots` / `holidays` 는 **읽지도, 쓰지도, 외래키로 잇지도, 트리거로 건드리지도 않습니다.**
+- `admin.html` 의 `예약현황` 버튼은 레슨 앱(`https://chilpal7878-star.github.io/lake-golf-lesson/?mode=admin`)으로 가는 **평범한 링크** 하나뿐입니다.
+- RLS 는 `gm_*` 테이블 전부 켜져 있고(정책 없음 = anon 직접 접근 불가), 화면은 `security definer` RPC 로만 동작합니다.
+- 헬퍼 함수는 `public/anon/authenticated` 실행 권한을 회수했고, **공개 RPC 43개만** anon·authenticated 실행을 허용합니다 (`schema.sql` 끝의 권한 블록).
+
+## 2. 테이블 (`gm_*`, 14개)
+
+| 테이블 | 내용 |
+|---|---|
+| `gm_members` | 회원 (회원ID `M001`… · 회원번호 · 이름 · 연락처 · 담당강사 · 회원그룹 · 메모 …) |
+| `gm_memberships` | 수강권 (수강권ID `S001`… · 시작/종료일 · 총/잔여 횟수 · 횟수제 · 금액/미납 · 상태 · 홀딩 · 연기이력 · 메모) |
+| `gm_products` | 상품 4종 (레슨권 · 종일 이용권 · 주간 이용권 · 쿠폰) |
+| `gm_prices` | 가격행 22개 (PR001~PR022 — 플렉스짐과 100% 동일) |
+| `gm_lockers` | 락커 228칸 (상단 103 / 하단 125, 그룹·구역·위치 그대로) |
+| `gm_locker_assign` | 락커 배정 (사용/반납 · 기간 · 비번 · 슬롯) |
+| `gm_attendance` | 출석 (일시 · 처리결과 · 잔여회수 · 락커 · 강사 · 예약시간 · 메모) |
+| `gm_sales` | 매출 (구분: 신규/재등록/레슨/락커/연장/환불/수납/양도 · 수단 · 카드/현금금액 · 할인 · 미수 · 취소) |
+| `gm_income_expense` | 수입지출 |
+| `gm_settings` | 설정 (아카데미명 · 연락처 · 락커요금 · 환불위약금율 · 환불수수료율 · 일일기준가 · 재입실대기분 · 운영시간 · 정기휴무 · 관리자비밀번호 · 강사목록) |
+| `gm_instructors` | 담당강사 4명 (최서인프로 · 이원프로 · 이운희프로 · 전설의인물) |
+| `gm_alerts` | 만기·미납·조기방문 알림 |
+| `gm_history` | 수강권 변경 이력 (등록/연장/수정/연기/양도/추가 …) |
+| `gm_extend_log` | 일괄 기간연장 이력 |
+
+## 3. 주요 RPC (`gm_*`)
+
+- 조회: `gm_check_pin` · `gm_get_admin_data` · `gm_export_all`(CSV 백업) · `gm_num_history` · `gm_day_attendance` · `gm_membership_history` · `gm_refund_preview` · `gm_auto_extend_preview`
+- 회원: `gm_register_member` · `gm_add_membership` · `gm_update_member` · `gm_delete_member`(PIN 확인, 매출·출석·이력 연쇄 삭제) · `gm_extend_membership` · `gm_extend_days` · `gm_set_hold` · `gm_transfer_membership` · `gm_refund_membership` · `gm_settle_unpaid`
+- 결제: `gm_update_payment_detail` (**v10.19 결제 상세 수정** — 결제일·수단·카드/현금·할인·미수·강사·기간·횟수·메모 + 결합상품 짝 동기화 + 이력) · `gm_cancel_sale`(PIN 확인)
+- 락커: `gm_assign_locker` · `gm_change_locker` · `gm_release_locker`
+- 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
+- 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
+- 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
+  - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
+
+### v10.19 기능 반영
+
+- `결제 상세` → `수정` 버튼 + 수정 모달 → `gm_update_payment_detail` (연결 수강권·결합상품 분리 행 기간/횟수 동기화, 수정 이력 기록) · `통계/매출` → `상세내역`
+- 키오스크 `출석 완료` 팝업: **레슨 남은횟수** + **오늘 레슨 예약시간**
+- 관리자 출석 삭제 시 `방문중`·`오늘 출석` 카운터 정확히 감소 (`isCheckinResult_` = 정상/재입실/관리자출석/레슨)
+- `📥 엑셀 백업` 버튼: 전체 데이터를 CSV 파일 하나로 내려받기 (`gm_export_all`)
+
+## 4. 관리자 PIN 잠금
+
+GitHub Pages는 공개 주소이므로 관리자 화면(`admin.html`)은 **열 때 PIN을 확인**합니다.
+
+- PIN 기본값은 `1004` (`gm_settings` 의 `관리자비밀번호` 행). 바꾸려면 DB에서
+  `update public.gm_settings set value = '새PIN' where key = '관리자비밀번호';`
+- PIN 확인은 DB(`gm_check_pin`)에서 하고, 통과한 PIN은 그 탭의 `sessionStorage`에만 보관됩니다(탭을 닫으면 다시 잠김). `🔒` 버튼으로 바로 잠글 수 있습니다.
+- PIN 값 자체는 앱 코드·공개 화면에 들어 있지 않습니다.
+- 결제 취소 · 출석 삭제 · 회원 삭제는 모달에서 관리자 비밀번호(4자리)를 한 번 더 확인합니다.
+
+## 5. 배포 / 스키마 적용
+
+```bash
+# SUPABASE_ACCESS_TOKEN (Management API personal access token) 환경변수 필요
+python3 supabase/deploy.py list
+python3 supabase/deploy.py sql ycwupnkpbkvjnzvpdnex supabase/schema.sql   # 테이블·시드·함수·권한 (idempotent)
+python3 supabase/deploy.py config ycwupnkpbkvjnzvpdnex                    # app-core.js 에 URL·anon key 기록
+```
+
+- `schema.sql` 은 **기준 시드**만 넣습니다: 설정 12개 · 담당강사 4명 · 상품 4종 · 가격행 22개 · 락커 228칸. 회원 데이터는 넣지 않습니다.
+- GitHub Pages: 저장소 `chilpal7878-star/lake-golf-member` `main` 브랜치 루트.
+  - 회원관리: https://chilpal7878-star.github.io/lake-golf-member/
+  - 키오스크: https://chilpal7878-star.github.io/lake-golf-member/?mode=checkin
+
+## 6. 테스트
+
+```bash
+python3 supabase/test_e2e.py        # RPC E2E (약 180개 검증). SUPABASE_ACCESS_TOKEN 이 있으면 테스트가 만든 행을 끝에 정리
+```
+
+- 회원 등록(결합상품 분리) → 통합결제(카드+현금/할인+미납) → 결제 상세 수정 → 락커(배정·변경·반납, 3칸 제한) → 상품 연장·일수 연장 → 홀딩 → 양도(신규 양수인·수수료) → 레슨 회차 원장·출석·횟수 정리 → 결제 취소(PIN) → 상품/가격/수입지출/설정/강사 → 일괄 기간연장 → 키오스크(lookup/checkin/레슨 남은횟수 문구) → 환불·회원 삭제 → 이력·알림 까지 확인합니다.
+
+## 7. 회원 데이터 초기화
+
+```sql
+-- supabase/reset_members.sql
+truncate table gm_history, gm_attendance, gm_sales, gm_locker_assign, gm_memberships,
+  gm_members, gm_income_expense, gm_alerts, gm_extend_log restart identity;
+```
+
+- 지워지는 것: 회원 · 수강권 · 출석 · 매출 · 수강권이력 · 락커 배정 · 수입지출 · 알림 · 기간연장이력
+- 유지되는 것: 상품 4종 · 가격행 22개 · 락커 228칸(상단 103 / 하단 125 번호·위치 그대로) · 담당강사 4명 · 설정
+- 실행 후: 회원 0명, 락커 228칸 모두 빈락커.
+
+## 8. 이전 구글 시트 데이터
+
+이전 시트에 있던 회원 1명(이창훈, `6671`)의 스냅샷은 `supabase/legacy_sheet_snapshot_2026-12-21.json` 에 보관만 하고, 2026-12-22 요청으로 DB 회원 데이터는 초기화(0명) 상태입니다.
