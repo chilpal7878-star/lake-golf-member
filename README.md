@@ -57,7 +57,7 @@
 
 - **락커 후지정 결제 → 추후 0원 번호 배정**: 위 `gm_pending_lockers` · `gm_assign_locker(p_pending_id)` · UI 흐름 참고.
 - **회원 상세 달력 공휴일 표시**: `admin.html` 안에 자체 정적 `KR_HOLIDAYS`(2026-12~2028, 음력·대체공휴일) + `KR_FIXED_ANNUAL_HOLIDAYS`(매년 양력 8개)를 두고, 공휴일은 일요일과 같은 빨간색 숫자 + 붉은 배경 + 작은 라벨(예: `성탄절`·`설연휴`·`설 대체`)로 표시합니다. `title` 에도 날짜와 공휴일 이름이 붙고, 달력 범례에 `공휴일` 이 추가됩니다. 레슨 예약 앱 `holidays` 테이블과는 100% 분리(조회하지 않음).
-- **회원카드 `기본정보` 표**: `th` 를 112px `white-space:nowrap` 으로 고정해 `회원가입일`·`유효 수강권` 이 두 줄로 깨지지 않게 하고, 표를 `table-layout:auto`·내용 폭(`width:auto;max-width:100%`)으로 바꿔 오른쪽 큰 빈칸을 없앴습니다. 모바일(≤900px)에서는 `th` 92px.
+- **회원카드 `기본정보` 표**: `th` 를 112px `white-space:nowrap` 으로 고정해 `회원가입일`·`유효 수강권` 이 두 줄로 깨지지 않게 하고, 표를 `width:100%`·`table-layout:auto` 로 바꿔 `.mform` 폭에 꽉 채워 오른쪽 큰 빈칸을 없앴습니다. `주소`·`메모` 행은 `colspan="3"` 으로 표 끝까지 이어집니다. 달력(`.ccard`)은 데스크톱에서 `clamp(400px,25vw,440px)`(1280~1600 400px · 1920 440px)로 넓혔고, 모바일(≤900px)에서는 `th` 92px + `table-layout:fixed`(td padding 6px, 담당강사 select 100%)로 카드 밖으로 넘치지 않게 했습니다.
 
 ### v10.22 자동 새로고침
 
