@@ -421,6 +421,9 @@ a{color:var(--blue);text-decoration:none}
 .field input,.field select,.field textarea{border:1px solid var(--line);border-radius:4px;padding:7px 9px;font-size:14.5px;font-family:inherit;background:#fff;width:100%}
 .field input:focus,.field select:focus,.field textarea:focus{outline:none;border-color:#9db8f0;box-shadow:0 0 0 3px rgba(47,111,237,.12)}
 .field .hint{font-size:12.5px;color:var(--muted)}
+.field .hint.ok{color:#047857;font-weight:700}
+.field .hint.bad{color:#b42318;font-weight:700}
+#fMemberNo.bad{border-color:#d92d20;background:#fff5f5}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .seg{display:flex;gap:4px}
 .seg button{flex:1;border-radius:4px;font-weight:700;color:#4b5563}
@@ -5263,11 +5266,12 @@ e.setDate(e.getDate() + (months || 1) * 30 - 1);
 return e.getFullYear() + '-' + pad2(e.getMonth() + 1) + '-' + pad2(e.getDate());
 }
 function openRegisterModal() {
-state.form = { mode: 'register', paymentMethod: '카드', accessKind: '', cart: [] };
+state.form = { mode: 'register', paymentMethod: '카드', accessKind: '', cart: [], memberNoManual: false };
 var t = todayStr();
 var html = '<h2>신규 회원 등록</h2><div class="sub">상품을 누르면 바로 담깁니다. 여러 상품을 함께 담아 한 번에 결제할 수 있습니다.</div>' +
-'<div class="field"><label>이름</label><input id="fName" type="text" placeholder="홍길동"></div>' +
-'<div class="row2"><div class="field"><label>연락처</label><input id="fPhone" type="tel" inputmode="numeric" placeholder="010-0000-0000"><div class="hint">뒤 4자리를 키오스크에서 씁니다.</div></div>' +
+'<div class="row2"><div class="field"><label>이름</label><input id="fName" type="text" placeholder="홍길동"></div>' +
+'<div class="field"><label>회원번호</label><input id="fMemberNo" type="text" inputmode="numeric" placeholder="연락처 뒤 4자리 자동" oninput="onRegisterMemberNoInput()"><div class="hint" id="fMemberNoHint">연락처를 넣으면 뒤 4자리가 자동으로 들어갑니다. 겹치면 다른 번호로 바꾸세요.</div></div></div>' +
+'<div class="row2"><div class="field"><label>연락처</label><input id="fPhone" type="tel" inputmode="numeric" placeholder="010-0000-0000" oninput="onRegisterPhoneInput()"><div class="hint">뒤 4자리를 키오스크에서 씁니다.</div></div>' +
 '<div class="field"><label>성별</label><select id="fGender"><option>남</option><option>여</option></select></div></div>' +
 '<div class="row2"><div class="field"><label>담당강사</label><select id="fTeacher">' + teacherOptions('') + '</select></div>' +
 '<div class="field"><label>회원그룹</label><select id="fGroup">' + groupOptions('') + '</select></div></div>' +
@@ -5289,7 +5293,64 @@ var html = '<h2>신규 회원 등록</h2><div class="sub">상품을 누르면 �
 '<div id="fPreview" class="field"></div>' +
 '<div class="modal-actions"><button onclick="closeModal()">취소</button><button class="primary" onclick="submitRegister()">등록하기</button></div>';
 openModal(html);
+updateRegisterMemberNoHint();
 updateRegisterPreview();
+}
+function memberNoOwner(val, exceptId) {
+var v = String(val === null || val === undefined ? '' : val).trim();
+if (!v || !state.data) return null;
+var ms = state.data.members || [];
+for (var i = 0; i < ms.length; i++) {
+if (exceptId && ms[i].id === exceptId) continue;
+if (String(ms[i].no === null || ms[i].no === undefined ? '' : ms[i].no).trim() === v) return ms[i];
+}
+return null;
+}
+function registerAutoMemberNo() {
+var d = String(textOf('fPhone') || '').replace(/[^0-9]/g, '');
+return d.length >= 4 ? d.slice(-4) : '';
+}
+function onRegisterPhoneInput() {
+if (!state.form) return;
+if (!state.form.memberNoManual) {
+var el = document.getElementById('fMemberNo');
+if (el) el.value = registerAutoMemberNo();
+}
+updateRegisterMemberNoHint();
+}
+function onRegisterMemberNoInput() {
+if (!state.form) return;
+var el = document.getElementById('fMemberNo');
+var v = el ? String(el.value || '').trim() : '';
+if (v === '') {
+state.form.memberNoManual = false;
+if (el) el.value = registerAutoMemberNo();
+} else {
+state.form.memberNoManual = true;
+}
+updateRegisterMemberNoHint();
+}
+function updateRegisterMemberNoHint() {
+var el = document.getElementById('fMemberNoHint');
+var inp = document.getElementById('fMemberNo');
+if (!el) return;
+var v = String(textOf('fMemberNo') || '').trim();
+if (!v) {
+el.className = 'hint';
+el.textContent = '연락처를 넣으면 뒤 4자리가 자동으로 들어갑니다. 겹치면 다른 번호로 바꾸세요.';
+if (inp) inp.className = '';
+return;
+}
+var dup = memberNoOwner(v, '');
+if (dup) {
+el.className = 'hint bad';
+el.innerHTML = '⚠ 이미 사용 중인 회원번호입니다 (' + esc(dup.name) + ' · ' + esc(dup.status || '') + ') — 그 회원의 회원번호를 바꾸거나 다른 번호를 입력하세요.';
+if (inp) inp.className = 'bad';
+} else {
+el.className = 'hint ok';
+el.textContent = '✓ 사용 가능한 회원번호';
+if (inp) inp.className = '';
+}
 }
 function teacherOptions(sel, withEmpty) {
 var ts = state.data ? state.data.teachers : [];
@@ -5362,6 +5423,7 @@ var priceIds = [];
 for (var i = 0; i < items.length; i++) priceIds.push({ priceId: items[i].priceId });
 var payload = {
 name: textOf('fName'),
+memberNo: String(textOf('fMemberNo') || '').trim(),
 phone: textOf('fPhone'),
 gender: textOf('fGender'),
 teacher: textOf('fTeacher'),
@@ -6657,6 +6719,10 @@ renderExtendLog: renderExtendLog,
 memoEntries: memoEntries,
 histSummary: histSummary,
 openRegisterModal: openRegisterModal,
+onRegisterPhoneInput: onRegisterPhoneInput,
+onRegisterMemberNoInput: onRegisterMemberNoInput,
+updateRegisterMemberNoHint: updateRegisterMemberNoHint,
+memberNoOwner: memberNoOwner,
 updateRegisterPreview: updateRegisterPreview,
 submitRegister: submitRegister,
 openPaymentModal: openPaymentModal,

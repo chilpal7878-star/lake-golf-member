@@ -1948,7 +1948,13 @@ begin
   v_start := regexp_replace(coalesce(nullif(v_payload->>'startDate',''), v_today), '[^0-9-]', '', 'g');
   if public.gm_to_date(v_start) is null then v_start := v_today; end if;
   v_id := public.gm_next_member_id();
-  v_no := case when coalesce(v_payload->>'memberNo','') <> '' then v_payload->>'memberNo' else public.gm_unique_member_no(v_phone) end;
+  -- v10.26 회원번호 직접 입력: 입력값이 있으면 그대로 쓰고(공백 정리) 다른 회원과 겹치면 거부, 비었으면 기존 자동 생성
+  v_no := public.gm_trim(coalesce(v_payload->>'memberNo', ''));
+  if v_no = '' then
+    v_no := public.gm_unique_member_no(v_phone);
+  elsif exists (select 1 from public.gm_members where no = v_no) then
+    return public.gm_fail('이미 사용 중인 회원번호(' || v_no || ')입니다. 기존 회원의 회원번호를 변경하거나 다른 번호를 입력해 주세요.');
+  end if;
   v_built := public.gm_pay_items_from(v_raw, v_id, v_today, v_payload);
   if not coalesce((v_built->>'ok')::boolean, false) then return v_built; end if;
   v_items := v_built->'items';
@@ -2600,7 +2606,7 @@ end $$;
 create or replace function public.gm_update_member(p_pin text, p_id text, p_patch jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare m public.gm_members%rowtype; v_patch jsonb := coalesce(p_patch, '{}'::jsonb); nm text;
+declare m public.gm_members%rowtype; v_patch jsonb := coalesce(p_patch, '{}'::jsonb); nm text; v_no text;
 begin
   if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
   perform public.gm_lock();
@@ -2619,7 +2625,14 @@ begin
   if jsonb_exists(v_patch, 'memo') then m.memo := coalesce(v_patch->>'memo',''); end if;
   if jsonb_exists(v_patch, 'address') then m.address := coalesce(v_patch->>'address',''); end if;
   if jsonb_exists(v_patch, 'point') then m.point := public.gm_num(coalesce(v_patch->>'point','0')); end if;
-  if jsonb_exists(v_patch, 'memberNo') then m.no := coalesce(v_patch->>'memberNo',''); end if;
+  if jsonb_exists(v_patch, 'memberNo') then
+    -- v10.26 회원번호 수정: 공백 정리 후 '다른' 회원이 쓰는 번호면 거부(만료회원 번호를 휴대폰 전체번호로 바꾸는 것은 허용)
+    v_no := public.gm_trim(coalesce(v_patch->>'memberNo', ''));
+    if v_no <> '' and exists (select 1 from public.gm_members where no = v_no and id <> m.id) then
+      return public.gm_fail('이미 사용 중인 회원번호(' || v_no || ')입니다. 다른 회원이 쓰고 있는 회원번호입니다.');
+    end if;
+    m.no := v_no;
+  end if;
   update public.gm_members set name = m.name, phone = m.phone, gender = m.gender, birth = m.birth,
     teacher = m.teacher, group_name = m.group_name, memo = m.memo, address = m.address, point = m.point, no = m.no
   where id = m.id;

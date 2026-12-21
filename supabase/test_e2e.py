@@ -173,6 +173,42 @@ eq('매출 3줄(본 790000 카드 · 레슨 0원 · 락커 20000)', sorted((x['k
 ok('락커 매출 메모 = "1번 락커"', any(x['kind'] == '락커' and x['memo'] == '1번 락커' for x in sales))
 ok('본 매출 카드금액=790000', any(x['kind'] == '신규' and float(x['card_amount']) == 790000 and float(x['cash_amount']) == 0 for x in sales))
 
+print('== 3b. 회원번호 직접 입력·중복 방지 (v10.26) ==')
+# (1) 회원번호를 직접 넣어 등록
+regn1 = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '번호테스트1', 'memberNo': '3311', 'phone': '010-3333-1111',
+    'items': [{'priceId': 'PR018'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False}})
+ok('회원번호 직접 입력(3311)으로 신규 등록 ok', regn1.get('ok') is True and regn1.get('memberNo') == '3311', regn1)
+TMN1 = regn1.get('memberId')
+# (2) 이미 쓰는 회원번호는 거부 (앞뒤 공백도 정리 후 비교)
+for label, mn in (('같은 번호', '3311'), ('공백 포함', '  3311  ')):
+    bad = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+        'name': '번호테스트2', 'memberNo': mn, 'phone': '010-3333-1111',
+        'items': [{'priceId': 'PR018'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False}})
+    ok('이미 사용 중인 회원번호 등록 거부 — ' + label, bad.get('ok') is False and '이미 사용 중인 회원번호(3311)' in (bad.get('message') or ''), bad)
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+ok('중복 거부 시 회원이 새로 생기지 않음', sum(1 for x in d['members'] if x['name'] == '번호테스트2') == 0)
+# (3) 만료회원 회원번호를 휴대폰 전체번호로 변경 → 4자리 번호가 비워짐
+r = rpc('gm_update_member', {'p_pin': PIN, 'p_id': TMN1, 'p_patch': {'memberNo': '010-3333-1111'}})
+ok('회원정보수정: 회원번호를 휴대폰 전체번호로 변경 ok', r.get('ok') is True and r.get('member', {}).get('no') == '010-3333-1111', r)
+# (4) 이제 같은 4자리(3311)로 신규 등록 ok
+regn2 = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '번호테스트2', 'memberNo': '3311', 'phone': '010-3333-1111',
+    'items': [{'priceId': 'PR018'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False}})
+ok('비워진 회원번호(3311)로 신규 등록 ok', regn2.get('ok') is True and regn2.get('memberNo') == '3311', regn2)
+TMN2 = regn2.get('memberId')
+# (5) 다른 회원이 쓰는 번호로는 수정 거부, 자기 번호 그대로 저장은 ok
+bad = rpc('gm_update_member', {'p_pin': PIN, 'p_id': TMN2, 'p_patch': {'memberNo': '010-3333-1111'}})
+ok('회원번호 수정: 다른 회원이 쓰는 번호면 거부', bad.get('ok') is False and '이미 사용 중인 회원번호(010-3333-1111)' in (bad.get('message') or ''), bad)
+r = rpc('gm_update_member', {'p_pin': PIN, 'p_id': TMN1, 'p_patch': {'memberNo': '010-3333-1111'}})
+ok('회원번호 수정: 자기 번호 그대로 저장 ok', r.get('ok') is True and r.get('member', {}).get('no') == '010-3333-1111', r)
+# (6) 회원번호를 비우면 기존처럼 연락처 뒤 4자리 자동 생성(3311 사용 중 → 더 긴 숫자로 회피)
+regn3 = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '번호테스트3', 'phone': '010-4444-3311',
+    'items': [{'priceId': 'PR018'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False}})
+ok('회원번호 생략 시 자동 생성(뒤 4자리 3311 사용 중 → 43311)', regn3.get('ok') is True and regn3.get('memberNo') == '43311', regn3)
+TMN3 = regn3.get('memberId')
+
 print('== 4. 회원 통합결제(addMembership) ==')
 r = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TM, 'p_payload': {
     'items': [{'type': 'ms', 'priceId': 'PR005', 'startDate': TODAY}],
@@ -828,7 +864,8 @@ for n, det in FAILS:
 
 # ── 정리 (관리 토큰이 있을 때만): 테스트가 만든 회원·행 제거, 기준 시드는 유지 ──────
 if TOKEN and not DRY:
-    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L'), globals().get('TM_DEF')) if x]
+    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L'), globals().get('TM_DEF'),
+                            globals().get('TMN1'), globals().get('TMN2'), globals().get('TMN3')) if x]
     stmts = []
     if members:
         inlist = ",".join("'%s'" % x for x in members)
