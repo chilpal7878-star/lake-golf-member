@@ -44,7 +44,7 @@
   - `p_patch.priceId`(또는 `p_price_id`)를 주면 연결된 수강권의 **상품·가격행·상품명·분류·개월·횟수제 여부·총/잔여 횟수**를 새 상품 기준으로 바꾸고, `gm_sales.membership_name` 도 새 상품명으로 바꿉니다. 입장시간 제한은 수강권의 `product_id`(→`gm_products.attend_start/attend_end`)를 따라 **키오스크에 즉시 반영**됩니다(예: 주간 이용권 3개월 07:00~15:00 → 종일 이용권 3개월 07:00~23:00).
   - 개월 수가 바뀌면 `endDate`를 따로 주지 않았을 때 종료일을 시작일+개월×30−1로 자동 계산합니다. `환불·양도` 수강권과 `결합상품 분리 레슨권` 은 상품을 바꿀 수 없습니다. 상품 변경은 `gm_history` 에 구분 `상품변경`(상품·가격행·입장시간 상세)으로 남고, 수강권 메모에도 `[상품변경]` 줄이 붙습니다. 결합상품 본 수강권의 상품을 바꾸면 분리 레슨권의 `product_id`·메모의 상품명도 함께 맞춥니다.
 - 락커: `gm_assign_locker` · `gm_change_locker` · `gm_release_locker`
-  - **v10.23 락커 후지정**: 결제 항목에 `{type:'locker', deferred:true, lockerNo:0, months, floor:'상단'|'하단'}`(또는 `lockerNo:'DEFERRED'`)을 주면 번호 없이 락커 요금(선택 층 월요금×개월)으로 결제하고 `gm_pending_lockers` 에 `배정대기` 행을 만듭니다(`gm_sales` 에는 `구분: 락커`, `수강명: 락커 후지정 (N개월)`). `gm_assign_locker(..., p_pending_id)` 로 빈 락커를 배정하면 개월 수는 후지정 건을 따르고 **추가 매출 없이 0원**으로 배정되며, 후지정 행은 `배정완료`(배정 번호·일시)가 되고 원 매출 메모에 `→ N번 배정` 이 붙습니다. 배정대기 중 결제를 취소(`gm_cancel_sale`)하면 후지정도 `취소`, 회원 삭제 시 함께 지워집니다. 후지정 대기도 락커 3칸 제한에 포함됩니다.
+  - **v10.23 락커 후지정**: 결제 항목에 `{type:'locker', deferred:true, lockerNo:0, months, floor:'상단'|'하단'}`(또는 `lockerNo:'DEFERRED'`)을 주면 번호 없이 락커 요금(선택 층 월요금×개월)으로 결제하고 `gm_pending_lockers` 에 `배정대기` 행을 만듭니다(`gm_sales` 에는 `구분: 락커`, `수강명: 락커 골프 상단/하단 N개월` — v10.30부터). `gm_assign_locker(..., p_pending_id)` 로 빈 락커를 배정하면 개월 수는 후지정 건을 따르고 **추가 매출 없이 0원**으로 배정되며, 후지정 행은 `배정완료`(배정 번호·일시)가 되고 원 매출 메모에 `→ N번 배정` 이 붙습니다. 배정대기 중 결제를 취소(`gm_cancel_sale`)하면 후지정도 `취소`, 회원 삭제 시 함께 지워집니다. 후지정 대기도 락커 3칸 제한에 포함됩니다.
   - 관리자 화면: `신규회원등록`·`회원통합결제` 의 락커 선택에 **`락커 후지정 (번호 미지정)`** + 기준 층 선택(상단/하단 요금). 회원카드·회원목록·락커현황에 `락커 후지정 대기 (N개월)` 와 `번호 배정 »` 버튼이 보이고, 빈 락커 배정 모달에서 후지정 회원을 고르면 **`후지정 결제 건 사용 (N개월 · 추가결제 0원)`** 이 자동 체크됩니다(끄면 새로 결제).
 - 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
   - `gm_save_lesson_rows` 의 예약시간(`plan`)·방문시간(`visit`)은 **24시간 `HH:MM`**(00:00~23:59)으로 저장합니다. `1930`·`9:30` 같은 입력도 `19:30`·`09:30` 으로 정규화하고, `25:61`·`2460` 처럼 범위를 벗어난 시간은 거부합니다.
@@ -52,6 +52,12 @@
 - 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_delete_price_row`(PIN 확인) · `gm_delete_product`(PIN 확인, 가격행 연쇄 삭제) · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
+
+### v10.30 락커 후지정 수강종목표기 — 일반 락커와 같은 `락커 골프 상단/하단 N개월`
+
+- **결제내역 `수강종목`에서 `후지정` 표기 제거**: 락커 후지정 결제도 일반 락커 결제와 같은 형식으로 **`락커 골프 <상단|하단> <N>개월`**(예: `락커 골프 하단 4개월`)로 저장·표시됩니다. `gm_pay_items_from` · `gm_write_pay_items`(신규등록·통합결제 모두)에서 `락커 후지정 (N개월)` 대신 이 이름을 쓰고, `gm_assign_locker`로 번호를 배정하면 매출 `수강명`도 실제 배정된 락커 기준(`락커 <그룹> <층> <N>개월`, 예: `락커 골프 하단 2개월`)으로 바뀝니다.
+- **관리자 화면**: 통합결제 장바구니의 락커 후지정 칸도 이름을 `락커 골프 <층> <N>개월`로, 태그는 `락커`로 표시합니다(메모의 `번호 미지정`·기간·`락커 후지정 대기 N개월` 배지·선택 드롭다운 `락커 후지정 (번호 미지정)`은 그대로).
+- **기존 행 정리**: `app-core.js`의 `normSaleName`이 예전에 저장된 `락커 후지정 (N개월)` 매출명을 메모의 층(`하단`/`상단`) 기준 `락커 골프 <층> N개월`로 보여 주고, DB에 남아 있던 해당 행도 이 이름으로 바꿉니다.
 
 ### v10.29 락커 `번호 배정 »` — 회원 고정 표시(해당 회원만)
 

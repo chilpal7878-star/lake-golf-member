@@ -1497,7 +1497,8 @@ begin
     update public.gm_sales
        set memo = case when coalesce(memo, '') = '' then '락커 후지정 → ' || (info->>'no') || '번 배정'
                        else memo || ' → ' || (info->>'no') || '번 배정' end,
-           period = public.gm_dot_range(info->>'start', info->>'end')
+           period = public.gm_dot_range(info->>'start', info->>'end'),
+           membership_name = coalesce(nullif(info->>'msName', ''), membership_name)
      where id = pend.sale_id;
     perform public.gm_append_member_memo(p_member_id,
       '[일반] ' || public.gm_today_s() || ' 락커 후지정 → ' || (info->>'no') || '번 락커 배정 (추가결제 0원, ' || (info->>'end') || '까지)');
@@ -1824,8 +1825,8 @@ begin
           'startDate', v_start, 'endDate', v_end,
           'pin', '', 'memo', coalesce(it->>'memo', ''),
           'amount', v_rate * v_months, 'rate', v_rate,
-          'floor', v_floor, 'group', '후지정',
-          'name', '락커 후지정 (' || v_months || '개월)'));
+          'floor', v_floor, 'group', '골프',
+          'name', '락커 골프 ' || v_floor || ' ' || v_months || '개월'));
       else
       v_no := round(public.gm_num(coalesce(it->>'lockerNo', '')))::int;
       if v_no = 0 then return public.gm_fail('락커 번호를 선택해 주세요.'); end if;
@@ -1868,7 +1869,7 @@ declare
   v_i int; item jsonb; part jsonb; split jsonb; row jsonb; lrow jsonb; lprod public.gm_products%rowtype;
   v_split_n int; v_info jsonb; v_view jsonb; v_amt numeric; v_unpaid numeric; v_card numeric; v_cash numeric;
   v_created jsonb; v_members jsonb; v_lesson jsonb; v_lockers jsonb; v_first jsonb;
-  v_pending jsonb; v_pl_id text; v_sale_id bigint; v_pend_start text; v_pend_end text;
+  v_pending jsonb; v_pl_id text; v_sale_id bigint; v_pend_start text; v_pend_end text; v_lk_name text;
 begin
   v_created := '[]'::jsonb; v_members := '[]'::jsonb; v_lesson := '[]'::jsonb; v_lockers := '[]'::jsonb; v_first := null; v_pending := '[]'::jsonb;
   for v_i in 0 .. jsonb_array_length(p_items) - 1 loop
@@ -1928,7 +1929,10 @@ begin
         if v_pend_end = '' or v_pend_end < v_pend_start then
           v_pend_end := public.gm_add_days(v_pend_start, coalesce(nullif((item->>'months')::int, 0), 1) * 30 - 1);
         end if;
-        v_sale_id := public.gm_add_sale(v_member_id, v_member_name, item->>'name', '락커', p_plan->>'method',
+        -- v10.30 수강종목은 일반 락커 결제와 같은 형식: '락커 골프 <상단|하단> <N>개월'
+        v_lk_name := '락커 골프 ' || case when item->>'floor' = '하단' then '하단' else '상단' end || ' ' ||
+                     coalesce(nullif((item->>'months')::int, 0), 1) || '개월';
+        v_sale_id := public.gm_add_sale(v_member_id, v_member_name, v_lk_name, '락커', p_plan->>'method',
           v_amt, (part->>'discount')::numeric, v_unpaid, '락커 후지정 · ' || coalesce(item->>'floor','상단') || ' 기준',
           v_pay_date, v_pay_teacher, v_card, v_cash);
         update public.gm_sales set period = public.gm_dot_range(v_pend_start, v_pend_end) where id = v_sale_id;
@@ -1940,7 +1944,7 @@ begin
           'months', coalesce(nullif((item->>'months')::int,0),1), 'amount', v_amt, 'saleId', v_sale_id,
           'start', v_pend_start, 'end', v_pend_end));
         v_created := v_created || jsonb_build_array(jsonb_build_object('type','locker','deferred',true,'pendingId',v_pl_id,
-          'name',item->>'name','amount',v_amt));
+          'name',v_lk_name,'amount',v_amt));
       else
       v_info := public.gm_assign_locker_row((item->>'lockerNo'), v_member_id, (item->>'months')::text, item->>'memo', item->>'pin');
       if not coalesce((v_info->>'ok')::boolean, false) then raise exception '%', coalesce(v_info->>'message', '락커를 배정하지 못했습니다.'); end if;

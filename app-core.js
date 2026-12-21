@@ -160,9 +160,18 @@
       '수강권ID': r.membership_id, '수강명': r.membership_name, '처리결과': r.result, '잔여회수': r.remain,
       '락커': r.locker, '퇴실시각': r.exit_at, '강사': r.teacher, '예약시간': r.reserved_time, '메모': r.memo };
   }
+  /* v10.30 — 예전에 저장된 '락커 후지정 (N개월)' 매출 이름을 일반 락커 형식 '락커 골프 <상단|하단> N개월'로 맞춥니다. */
+  function normSaleName(kind, product, memo) {
+    if (kind !== '락커') return product;
+    var m = String(product || '').match(/^락커\s*후지정\s*\((\d+)\s*개월\)$/);
+    if (!m) return product;
+    var fl = /하단/.test(String(memo || '')) ? '하단' : '상단';
+    return '락커 골프 ' + fl + ' ' + m[1] + '개월';
+  }
   function kSale(r) {
+    var kind0 = r.kind;
     return { '__row': r.id, '일시': r.at, '날짜': r.date, '회원ID': r.member_id, '회원명': r.member_name,
-      '수강명': r.membership_name, '구분': r.kind, '결제수단': r.method, '금액': r.amount,
+      '수강명': normSaleName(kind0, r.membership_name, r.memo), '구분': kind0, '결제수단': r.method, '금액': r.amount,
       '할인': r.discount, '미수': r.unpaid, '메모': r.memo, '강사': r.teacher, '취소일시': r.cancel_at,
       '취소사유': r.cancel_reason, '카드금액': r.card_amount, '현금금액': r.cash_amount, '기간': r.period || '' };
   }
@@ -489,13 +498,14 @@
   }
   function saleView(r) {
     var kind = cellStr(r['구분']);
-    var product = cellStr(r['수강명']);
+    var memoStr = cellStr(r['메모']);
+    var product = normSaleName(kind, cellStr(r['수강명']), memoStr);
     var amount = num(r['금액']);
     var view = {
       at: cellStr(r['일시']), date: cellStr(r['날짜']), memberId: cellStr(r['회원ID']),
       name: cellStr(r['회원명']), product: product, label: product, kind: kind,
       method: cellStr(r['결제수단']), amount: amount, discount: num(r['할인']), unpaid: num(r['미수']),
-      memo: cellStr(r['메모']), teacher: cellStr(r['강사']), period: cellStr(r['기간']), canceled: !!cellStr(r['취소일시']),
+      memo: memoStr, teacher: cellStr(r['강사']), period: cellStr(r['기간']), canceled: !!cellStr(r['취소일시']),
       cancelAt: cellStr(r['취소일시']), cancelMemo: cellStr(r['취소사유']), __row: r['__row']
     };
     var sp = saleSplit(r);

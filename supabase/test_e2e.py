@@ -412,7 +412,7 @@ pend = next((x for x in d.get('pending_lockers', []) if x['id'] == PD1), None)
 ok('후지정 행: 하단 2개월 · 30000원 · 배정대기 · sale_id 연결', pend and pend['member_id'] == TM_DEF and pend['floor'] == '하단' and pend['months'] == 2 and float(pend['amount']) == 30000 and pend['status'] == '배정대기' and pend['assigned_locker_no'] == 0 and pend['sale_id'] > 0, pend)
 ok('후지정 행 기간: 시작일=신청 시작일(오늘) · 종료일=+59일', pend and pend.get('start_date') == TODAY and pend.get('end_date') == ds(59), pend)
 sale_def = next((x for x in d['sales_all_top'] if x['id'] == (pend or {}).get('sale_id')), None)
-ok('매출: 락커 · 락커 후지정 (2개월) · 30000 카드 · 후지정 메모 · period', sale_def and sale_def['kind'] == '락커' and sale_def['membership_name'] == '락커 후지정 (2개월)' and float(sale_def['amount']) == 30000 and sale_def['method'] == '카드' and '후지정' in sale_def['memo'] and sale_def['cancel_at'] == '' and sale_def.get('period') == dot_range(TODAY, ds(59)), sale_def)
+ok('매출: 락커 · 락커 골프 하단 2개월 · 30000 카드 · 후지정 메모 · period', sale_def and sale_def['kind'] == '락커' and sale_def['membership_name'] == '락커 골프 하단 2개월' and float(sale_def['amount']) == 30000 and sale_def['method'] == '카드' and '후지정' in sale_def['memo'] and sale_def['cancel_at'] == '' and sale_def.get('period') == dot_range(TODAY, ds(59)), sale_def)
 ok('후지정만으로는 락커 배정 없음', all(x['member_id'] != TM_DEF for x in d['locker_assign']))
 ok('회원 뷰(register 응답)에 pendingLockers 노출', len((r.get('member') or {}).get('pendingLockers') or []) == 1)
 _used_now = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
@@ -471,6 +471,7 @@ pa = next(x for x in d['pending_lockers'] if x['id'] == PDA)
 ok('시작일 비우면 결제일(-2일)이 시작일 · 종료일 = 시작일+59일', pa.get('start_date') == ds(-2) and pa.get('end_date') == ds(57), pa)
 sa = next(x for x in d['sales_all_top'] if x['id'] == pa['sale_id'])
 ok('후지정 매출 period = 시작일~종료일', sa.get('period') == dot_range(ds(-2), ds(57)), sa.get('period'))
+ok('v10.30 후지정 수강종목 = 락커 골프 상단 2개월 (후지정 표기 없음)', sa.get('membership_name') == '락커 골프 상단 2개월' and '후지정' not in (sa.get('membership_name') or ''), sa.get('membership_name'))
 # (2) 결제 상세 수정: 후지정 기간 변경 → pending start/end·매출 period 동기화
 r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(pa['sale_id']), 'p_patch': {'startDate': ds(-1), 'endDate': ds(70)}})
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
@@ -485,6 +486,8 @@ r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_D2A, 'p_member_id
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 la_d = next(x for x in d['locker_assign'] if x['locker_no'] == int(FREE_D2A) and x['status'] == '사용')
 ok('배정 시 후지정 기간 그대로 (시작 -1일 · 종료 +70일 · 추가결제 0)', r.get('ok') is True and r.get('amount') == 0 and la_d['start_date'] == ds(-1) and la_d['end_date'] == ds(70) and r.get('end') == ds(70), (r, la_d))
+sa_d = next(x for x in d['sales_all_top'] if x['id'] == pa['sale_id'])
+ok('v10.30 배정 후 수강종목도 일반 락커 형식 (락커 골프 ... 2개월 · 후지정 없음)', (sa_d.get('membership_name') or '').startswith('락커 골프 ') and sa_d['membership_name'].endswith(' 2개월') and '후지정' not in sa_d['membership_name'], sa_d.get('membership_name'))
 # (4) 회원통합결제: 시작일 지정 → 그 시작일 기준 종료일
 r = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TMD, 'p_payload': {
     'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '하단', 'startDate': ds(-9)}],
@@ -493,6 +496,7 @@ PDB = (r.get('pendingLockers') or [{}])[0].get('id')
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 pb = next(x for x in d['pending_lockers'] if x['id'] == PDB); sb = next(x for x in d['sales_all_top'] if x['id'] == pb['sale_id'])
 ok('통합결제 후지정: 지정 시작일(-9일)~+29일 · 매출 period', pb.get('start_date') == ds(-9) and pb.get('end_date') == ds(20) and sb.get('period') == dot_range(ds(-9), ds(20)), (pb, sb.get('period')))
+ok('v10.30 통합결제 후지정 수강종목 = 락커 골프 하단 1개월', sb.get('membership_name') == '락커 골프 하단 1개월', sb.get('membership_name'))
 # (5) 배정 시 시작일 이어쓰기(p_start_date) → 그 시작일로 재계산
 _used3 = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
 FREE_D2B = next(str(n) for n in range(40, 229) if n not in _used3)

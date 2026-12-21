@@ -5707,9 +5707,9 @@ var rate = lockerRateOfFloor(fl);
 var lstart = textOf('pLockerStart') || textOf('pPayDate') || textOf('pStart') || todayStr();
 var lend = priceEndDate(lstart, months);
 cart.push({
-type: 'locker', deferred: true, lockerNo: 0, months: months, floor: fl, group: '후지정', rate: rate, amount: rate * months,
+type: 'locker', deferred: true, lockerNo: 0, months: months, floor: fl, group: '골프', rate: rate, amount: rate * months,
 startDate: lstart, endDate: lend,
-pin: '', memo: textOf('pLockerMemo') || '', name: '락커 후지정 (' + months + '개월)'
+pin: '', memo: textOf('pLockerMemo') || '', name: '락커 골프 ' + fl + ' ' + months + '개월'
 });
 state.form.cart = cart;
 var selLd = document.getElementById('pLocker'); if (selLd) selLd.value = '';
@@ -5766,8 +5766,8 @@ for (var i = 0; i < items.length; i++) {
 var it = items[i];
 var isMembership = it.type !== 'locker';
 var isDeferred = it.type === 'locker' && it.deferred;
-var tag = isMembership ? '<span class="tag t-ms">수강권</span>' : '<span class="tag t-lk">락커' + (isDeferred ? ' 후지정' : '') + '</span>';
-var label = isMembership ? esc(it.name) : (isDeferred ? ('락커 후지정 (' + it.months + '개월)') : (it.lockerNo + '번 락커'));
+var tag = isMembership ? '<span class="tag t-ms">수강권</span>' : '<span class="tag t-lk">락커</span>';
+var label = isMembership ? esc(it.name) : (isDeferred ? esc(it.name || ('락커 골프 ' + (it.floor || '상단') + ' ' + it.months + '개월')) : (it.lockerNo + '번 락커'));
 var memo = isMembership ? ('<span class="cmemo"> · ' + it.months + '개월</span>')
 : (isDeferred ? ('<span class="cmemo"> · ' + esc(it.floor || '상단') + ' 기준 · 번호 미지정' + (it.startDate && it.endDate ? ' · ' + dotDate(it.startDate) + ' ~ ' + dotDate(it.endDate) : '') + '</span>')
 : ('<span class="cmemo"> · ' + esc(it.group || '') + ' ' + esc(it.floor || '') + ' · ' + it.months + '개월</span>'));
