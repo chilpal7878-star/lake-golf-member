@@ -639,8 +639,15 @@ function renderInfo(res) {
   var vi = document.getElementById('visitInfo');
   if (vi) vi.textContent = '이용중 ' + res.visiting + '명 · 오늘 출석 ' + res.checkins + '건';
 }
+/* v10.22 — 상태 표시(아카데미명·이용중·오늘 출석)만 조용히 다시 받습니다.
+   입력한 번호(kstate.keys)·선택 화면·결과창은 절대 건드리지 않습니다. */
+var kInfoInFlight = false;
+var KIOSK_INFO_MS = 15000;
 function refreshInfo() {
-  callServer('checkinInfo', [], function (res) { renderInfo(res); }, function () {});
+  if (kInfoInFlight || kstate.busy) return;
+  if (typeof document !== 'undefined' && (document.hidden || (document.visibilityState && document.visibilityState !== 'visible'))) return;
+  kInfoInFlight = true;
+  callServer('checkinInfo', [], function (res) { kInfoInFlight = false; renderInfo(res); }, function () { kInfoInFlight = false; });
 }
 
 /* ── 시작 ── */
@@ -652,6 +659,18 @@ function bootCheckin() {
   tickClock();
   refreshInfo();
   if (!bootCheckin._t) bootCheckin._t = setInterval(tickClock, 15000);
+  if (!bootCheckin._infoT) bootCheckin._infoT = setInterval(function () {
+    if (typeof document === 'undefined' || !document.hidden) refreshInfo();
+  }, KIOSK_INFO_MS);
+  if (!bootCheckin._vis && typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refreshInfo();
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('focus', function () { refreshInfo(); });
+    }
+    bootCheckin._vis = true;
+  }
   if (!bootCheckin._tap && typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('touchstart', unlockSpeech, true);
     document.addEventListener('mousedown', unlockSpeech, true);
@@ -675,6 +694,7 @@ window.CHECKIN_APP = {
   renderMemberPicker: renderMemberPicker,
   openMemberships: openMemberships,
   renderInfo: renderInfo,
+  refreshInfo: refreshInfo,
   buildSpeechText: buildSpeechText,
   timeBlockSpeech: timeBlockSpeech,
   timeBlockHtml: timeBlockHtml,

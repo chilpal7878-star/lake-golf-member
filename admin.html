@@ -1142,6 +1142,7 @@ if (document.addEventListener) {
 document.addEventListener('input', function (ev) {
 var t = ev && ev.target;
 if (t && t.className && String(t.className).indexOf('amtin') >= 0) fmtAmountInput(t);
+if (t && t.id && (t.id === 'sideMemo' || String(t.id).indexOf('set') === 0)) t.__dirty = true;
 });
 }
 function checkedOf(id) { var el = document.getElementById(id); return el ? !!el.checked : false; }
@@ -1183,11 +1184,22 @@ function setBusy(on) {
 var el = document.getElementById('loading');
 if (el) el.hidden = !on;
 }
+/* ══════ 자동 새로고침 상태 (v10.22) ══════ */
+var AUTO_REFRESH_MS = 8000;
+var dataLoadSeq = 0;
+var dataAppliedSeq = 0;
+var silentLastJson = '';
+var silentInFlight = false;
+var modalDirty = false;
 function loadAll(cb) {
 setBusy(true);
+var seq = ++dataLoadSeq;
 callServer('getAdminData', [state.month || ''], function (res) {
 setBusy(false);
+if (seq < dataAppliedSeq) { if (typeof cb === 'function') cb(res); return; }
 if (!res || !res.ok) { showToast('데이터를 불러오지 못했습니다.', true); return; }
+dataAppliedSeq = seq;
+silentLastJson = JSON.stringify(res);
 applyData(res);
 if (typeof cb === 'function') cb(res);
 }, function (msg) {
@@ -1249,6 +1261,154 @@ renderNotice();
 renderAlerts();
 tickClock();
 }
+/* ══════════════════════════════════════════════════════════════════════
+   v10.22 — 자동 새로고침 (조용히 8초마다 · 화면 보임 + PIN 잠금 해제 상태)
+   · 로딩 표시·토스트 없이 getAdminData 만 다시 받아 바뀐 것만 다시 그립니다.
+   · 열린 모달은 건드리지 않고, 입력 중인 칸·선택은 덮어쓰지 않습니다.
+   ══════════════════════════════════════════════════════════════════════ */
+function isEditableEl(el) {
+if (!el || !el.tagName) return false;
+var tag = String(el.tagName).toUpperCase();
+if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+return !!el.isContentEditable;
+}
+function activeEditableIn(el) {
+var ae = (typeof document !== 'undefined') ? document.activeElement : null;
+if (!ae || !el || !isEditableEl(ae)) return false;
+return el === ae || (el.contains && el.contains(ae));
+}
+function modalIsOpen() {
+var root = document.getElementById('modalRoot');
+return !!(root && !root.hidden);
+}
+function loadingShown() {
+var el = document.getElementById('loading');
+return !!(el && !el.hidden);
+}
+function snapScroll(ids) {
+var out = {};
+for (var i = 0; i < ids.length; i++) {
+var el = document.getElementById(ids[i]);
+if (el) out[ids[i]] = el.scrollTop;
+}
+return out;
+}
+function restoreScroll(snap) {
+for (var id in snap) {
+if (!snap.hasOwnProperty(id)) continue;
+if (!snap[id]) continue;
+var el = document.getElementById(id);
+if (el) el.scrollTop = snap[id];
+}
+}
+function renderDetailPreserveTeacherSel() {
+var sel = document.getElementById('mTeacherSel');
+var pending = null;
+if (sel) {
+var m0 = findMember(state.memberId);
+var saved = m0 ? String(m0.teacher || '') : '';
+if (String(sel.value) !== saved) pending = sel.value;
+}
+renderDetail();
+if (pending !== null) {
+var sel2 = document.getElementById('mTeacherSel');
+if (sel2) { sel2.value = pending; onTeacherSelChange(); }
+}
+}
+function renderTeachersPreserveChecks() {
+var bulkEl = document.getElementById('tchBulkTeacher');
+var bulkVal = bulkEl ? bulkEl.value : '';
+var checked = teacherCheckedIds();
+renderTeachers();
+if (bulkVal) {
+var be = document.getElementById('tchBulkTeacher');
+if (be) be.value = bulkVal;
+}
+for (var i = 0; i < checked.length; i++) {
+var cb = document.getElementById('tchchk_' + checked[i]);
+if (cb) cb.checked = true;
+}
+if (checked.length) updateTeacherSelCount();
+}
+function renderAllSilent() {
+if (!state.data) return;
+var d = state.data;
+var an = document.getElementById('academyName');
+if (an) an.textContent = d.academy;
+var sa = document.getElementById('sideAcademy');
+if (sa) sa.textContent = d.academy;
+var sub = document.getElementById('academySub');
+if (sub) sub.textContent = 'lpgadongtan · 방문중 ' + d.visitors.length + '명';
+var link = document.getElementById('sheetLink');
+if (link && d.sheetUrl) link.href = d.sheetUrl;
+var sm = document.getElementById('salesMonth');
+if (sm && document.activeElement !== sm) sm.value = d.month;
+var ml = document.getElementById('salesMonthLabel');
+if (ml) ml.textContent = d.month.split('-')[0] + '년 ' + Number(d.month.split('-')[1]) + '월';
+var cl = document.getElementById('cashMonthLabel');
+if (cl) cl.textContent = d.month.split('-')[0] + '년 ' + Number(d.month.split('-')[1]) + '월';
+var snap = snapScroll(['sideVisitors', 'memberList', 'lockerGrid', 'detailCard', 'teacherMemberTable', 'teacherTable', 'salesCalendar', 'visitRows', 'salesVisitRows', 'salesRows', 'lessonRows', 'cashRows']);
+renderSide();
+renderCounters();
+if (!activeEditableIn(document.getElementById('listPanel'))) renderMemberList();
+if (!activeEditableIn(document.getElementById('detailCard'))) renderDetailPreserveTeacherSel();
+if (!activeEditableIn(document.getElementById('pane-lockers'))) renderLockers();
+if (!activeEditableIn(document.getElementById('pane-visitors'))) renderVisitors();
+if (!activeEditableIn(document.getElementById('pane-products'))) renderProducts();
+if (!activeEditableIn(document.getElementById('pane-sales'))) renderSales();
+if (!activeEditableIn(document.getElementById('pane-cash'))) renderCash();
+if (!activeEditableIn(document.getElementById('pane-teachers')) && !state.teacherEdit) renderTeachersPreserveChecks();
+renderSettings();
+renderNotice();
+renderAlerts();
+tickClock();
+restoreScroll(snap);
+}
+function applyDataSilent(res) {
+state.data = res;
+state.month = res.month;
+if (!state.calMonth) state.calMonth = res.today.substr(0, 7);
+if (!state.memberId && res.members.length) state.memberId = latestMemberId(res.members);
+if (state.memberId && !findMember(state.memberId) && res.members.length) state.memberId = latestMemberId(res.members);
+renderAllSilent();
+}
+/* [개인예약] 횟수권 내역 창이 입력 없이 열려 있으면 방문시간 등도 조용히 갱신 */
+function maybeRefreshOpenNumHistory(done) {
+var root = document.getElementById('modalRoot');
+var f = state.form;
+if (!root || root.hidden || !f || f.mode !== 'numhistory' || modalDirty || activeEditableIn(root)) { done(); return; }
+var box = document.getElementById('modalBox');
+var top = box ? box.scrollTop : 0;
+var msId = f.membershipId;
+callServer('numHistory', [msId], function (res) {
+if (!res || !res.ok) { done(); return; }
+var f2 = state.form, root2 = document.getElementById('modalRoot');
+if (!root2 || root2.hidden || !f2 || f2.mode !== 'numhistory' || f2.membershipId !== msId) { done(); return; }
+if (modalDirty || activeEditableIn(root2)) { done(); return; }
+try { renderNumHistory(res); } catch (e) { done(); return; }
+var b2 = document.getElementById('modalBox');
+if (b2) b2.scrollTop = top;
+done();
+}, function () { done(); });
+}
+function refreshSilently() {
+if (silentInFlight) return;
+if (typeof document !== 'undefined' && (document.hidden || (document.visibilityState && document.visibilityState !== 'visible'))) return;
+if (!window.GM || !window.GM.getPin || !window.GM.getPin()) return;
+if (!state.data) return;
+if (loadingShown()) return;
+silentInFlight = true;
+var seq = ++dataLoadSeq;
+callServer('getAdminData', [state.month || ''], function (res) {
+if (seq < dataAppliedSeq || !res || !res.ok || !window.GM || !window.GM.getPin() || !state.data) { silentInFlight = false; return; }
+var json = JSON.stringify(res);
+if (json === silentLastJson) { silentInFlight = false; return; }
+dataAppliedSeq = seq;
+silentLastJson = json;
+applyDataSilent(res);
+maybeRefreshOpenNumHistory(function () { silentInFlight = false; });
+}, function () { silentInFlight = false; });
+}
 function tickClock() {
 var d = new Date();
 var el = document.getElementById('sideClock');
@@ -1263,7 +1423,7 @@ var el = document.getElementById('sideMemo');
 if (!el) return;
 var s = state.data ? state.data.settings : null;
 var v = (s && s['전달사항'] !== undefined && s['전달사항'] !== null) ? String(s['전달사항']) : '';
-if (document.activeElement !== el) el.value = v;
+if (document.activeElement !== el && !el.__dirty) el.value = v;
 }
 function submitNotice() {
 var v = textOf('sideMemo');
@@ -1271,6 +1431,8 @@ setBusy(true);
 callServer('saveSettings', [{ '전달사항': v }], function (res) {
 setBusy(false);
 if (!res || !res.ok) { showToast((res && res.message) || '저장하지 못했습니다.', true); return; }
+var noticeEl = document.getElementById('sideMemo');
+if (noticeEl) noticeEl.__dirty = false;
 if (state.data && state.data.settings) state.data.settings['전달사항'] = v;
 showToast('전달사항을 저장했습니다.');
 }, function (msg) { setBusy(false); showToast('저장 실패: ' + msg, true); });
@@ -4239,7 +4401,7 @@ var el = document.getElementById(id);
 if (!el) continue;
 var rawVal = map[id] === undefined || map[id] === null ? '' : map[id];
 var shownVal = (id === 'setTopRate' || id === 'setBottomRate' || id === 'setDaily') ? commaNumber(rawVal) : rawVal;
-if (el.value === '' || el.value === undefined) el.value = shownVal;
+if (!el.__dirty && document.activeElement !== el && (el.value === '' || el.value === undefined)) el.value = shownVal;
 }
 var html = '';
 for (var i = 0; i < state.data.teachers.length; i++) {
@@ -4591,6 +4753,8 @@ setBusy(true);
 callServer('saveSettings', [patch], function (res) {
 setBusy(false);
 if (!res || !res.ok) { showToast((res && res.message) || '저장하지 못했습니다.', true); return; }
+var setIds = ['setName', 'setPhone', 'setTopRate', 'setBottomRate', 'setPenalty', 'setFee', 'setDaily', 'setCooldown', 'setHours', 'setClosed'];
+for (var si = 0; si < setIds.length; si++) { var se = document.getElementById(setIds[si]); if (se) se.__dirty = false; }
 showToast(res.message); loadAll();
 }, function (msg) { setBusy(false); showToast('저장 실패: ' + msg, true); });
 }
@@ -4601,6 +4765,7 @@ if (!root || !box) return;
 box.className = 'modal' + (cls ? ' ' + cls : '');
 box.innerHTML = html;
 root.hidden = false;
+modalDirty = false;
 }
 function closeModal() {
 var root = document.getElementById('modalRoot');
@@ -4608,7 +4773,15 @@ var box = document.getElementById('modalBox');
 if (root) root.hidden = true;
 if (box) { box.innerHTML = ''; box.className = 'modal'; }
 state.form = null;
+modalDirty = false;
 }
+(function () {
+var mroot = document.getElementById('modalRoot');
+if (mroot && mroot.addEventListener) {
+mroot.addEventListener('input', function () { modalDirty = true; }, true);
+mroot.addEventListener('change', function () { modalDirty = true; }, true);
+}
+})();
 function markSeg(prefix, method) {
 var map = [['card', '카드'], ['cash', '현금'], ['both', '카드+현금'], ['unpaid', '미납']];
 for (var i = 0; i < map.length; i++) {
@@ -5939,6 +6112,7 @@ if (err) err.textContent = '연결 오류: ' + (e && e.message ? e.message : e);
 function lockAdmin() {
 if (window.GM) window.GM.clearPin();
 state.data = null;
+silentLastJson = '';
 showLockScreen('');
 }
 function bootAdmin() {
@@ -5989,6 +6163,13 @@ document.addEventListener('keydown', function (ev) {
 var ls = document.getElementById('lockScreen');
 if (ls && !ls.hidden && ev.key === 'Enter') submitLockPin();
 });
+/* v10.22 — 다른 화면으로 돌아오거나 창이 다시 활성화되면 바로 조용히 새로고침 */
+document.addEventListener('visibilitychange', function () {
+if (!document.hidden) refreshSilently();
+});
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+window.addEventListener('focus', function () { refreshSilently(); });
 }
 window.ADMIN_APP = {
 state: state,
@@ -5999,6 +6180,9 @@ downloadBackupCsv: downloadBackupCsv,
 applyData: applyData,
 loadAll: loadAll,
 renderAll: renderAll,
+refreshSilently: refreshSilently,
+renderAllSilent: renderAllSilent,
+isSilentRefreshBusy: function () { return silentInFlight; },
 renderCounters: renderCounters,
 renderMemberList: renderMemberList,
 renderDetail: renderDetail,
@@ -6271,6 +6455,7 @@ saleNameHtml: saleNameHtml
 };
 bootAdmin();
 setInterval(tickClock, 30000);
+setInterval(function () { refreshSilently(); }, AUTO_REFRESH_MS);
 </script>
 </body>
 </html>
