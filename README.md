@@ -39,12 +39,22 @@
 
 - 조회: `gm_check_pin` · `gm_get_admin_data` · `gm_export_all`(CSV 백업) · `gm_num_history` · `gm_day_attendance` · `gm_membership_history` · `gm_refund_preview` · `gm_auto_extend_preview`
 - 회원: `gm_register_member` · `gm_add_membership` · `gm_update_member` · `gm_delete_member`(PIN 확인, 매출·출석·이력 연쇄 삭제) · `gm_extend_membership` · `gm_extend_days` · `gm_set_hold` · `gm_transfer_membership` · `gm_refund_membership` · `gm_settle_unpaid`
-- 결제: `gm_update_payment_detail` (**v10.19 결제 상세 수정** — 결제일·수단·카드/현금·할인·미수·강사·기간·횟수·메모 + 결합상품 짝 동기화 + 이력) · `gm_cancel_sale`(PIN 확인)
+- 결제: `gm_update_payment_detail` (**v10.20 결제 상세 수정** — 결제일·수단·카드/현금·할인·미수·강사·기간·횟수·메모 + **상품 변경**(`priceId` / `p_price_id`) + 결합상품 짝 동기화 + 이력) · `gm_cancel_sale`(PIN 확인)
+  - `p_patch.priceId`(또는 `p_price_id`)를 주면 연결된 수강권의 **상품·가격행·상품명·분류·개월·횟수제 여부·총/잔여 횟수**를 새 상품 기준으로 바꾸고, `gm_sales.membership_name` 도 새 상품명으로 바꿉니다. 입장시간 제한은 수강권의 `product_id`(→`gm_products.attend_start/attend_end`)를 따라 **키오스크에 즉시 반영**됩니다(예: 주간 이용권 3개월 07:00~15:00 → 종일 이용권 3개월 07:00~23:00).
+  - 개월 수가 바뀌면 `endDate`를 따로 주지 않았을 때 종료일을 시작일+개월×30−1로 자동 계산합니다. `환불·양도` 수강권과 `결합상품 분리 레슨권` 은 상품을 바꿀 수 없습니다. 상품 변경은 `gm_history` 에 구분 `상품변경`(상품·가격행·입장시간 상세)으로 남고, 수강권 메모에도 `[상품변경]` 줄이 붙습니다. 결합상품 본 수강권의 상품을 바꾸면 분리 레슨권의 `product_id`·메모의 상품명도 함께 맞춥니다.
 - 락커: `gm_assign_locker` · `gm_change_locker` · `gm_release_locker`
 - 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
+  - `gm_save_lesson_rows` 의 예약시간(`plan`)·방문시간(`visit`)은 **24시간 `HH:MM`**(00:00~23:59)으로 저장합니다. `1930`·`9:30` 같은 입력도 `19:30`·`09:30` 으로 정규화하고, `25:61`·`2460` 처럼 범위를 벗어난 시간은 거부합니다.
 - 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
+
+### v10.20 기능 반영
+
+- **`[개인예약]`(`횟수권 내역`) 예약시간·방문시간 24시간제**: `<input type="time">`(브라우저가 `오후 02:00` 처럼 오전/오후를 강제로 표시)을 없애고, 24시간 `HH:MM` 텍스트 입력(`inputmode=numeric`, placeholder `14:00`)으로 바꿨습니다. `1400`→`14:00`, `930`→`09:30`, `9`→`09:00` 으로 blur/저장 시 자동 변환하고 `00:00`~`23:59` 밖의 값은 `bad` 표시와 함께 저장을 막습니다. `출석 상세 → 관리자 출석 추가`의 입실 시각도 같은 형식으로 바꿨습니다.
+- **`결제 상세 → 수정` 에 `상품 변경`**: 활성 상품(가격행 22개)을 상품별 optgroup(상품명·입장시간·횟수/기간·가격·개월)으로 고르는 select. 상품을 바꾸면 `결제금액`·카드/현금/미수 분할·(개월 수가 바뀌면) `수강 종료일`·(횟수제 상품이면) `총/잔여 횟수`를 새 상품 기준으로 자동 채우고, `기존 결제금액 → 새 상품가 · 차액` 과 `입장시간 07:00~15:00 → 07:00~23:00 (키오스크 출석제한 즉시 반영)` 안내를 보여 줍니다. 저장 전에 금액·기간·횟수는 자유롭게 고칠 수 있습니다.
+  - 예: 주간(오전) 이용권 3개월(390,000원) → 종일 이용권 3개월(450,000원) 선택 시 결제금액 450,000원·차액 +60,000원이 채워지고, 저장하면 수강권·매출내역·키오스크 입장시간·수강권 이력(`상품변경`)이 한 번에 바뀝니다.
+  - `환불·양도` 수강권과 결합상품 분리 레슨권은 상품 변경이 잠깁니다(안내 문구 표시).
 
 ### v10.19 기능 반영
 

@@ -634,6 +634,9 @@ td .dow{font-size:11.5px;color:#9aa3b2;font-weight:700}
 .numgrid td.no .nres{margin-top:2px}
 .numgrid td.no .nres .badge{font-size:11px;padding:0 3px}
 .numgrid .otime{font-size:12px;color:#6b7280;margin-top:1px}
+.numgrid th .t24hd{font-weight:500;font-size:11px;color:#6b7280;line-height:1.25}
+.numgrid input.t24{width:76px;min-width:68px;text-align:center;font-variant-numeric:tabular-nums;font-weight:800;letter-spacing:.2px}
+input.t24.bad{border-color:#d92d20;background:#fff5f5;box-shadow:0 0 0 2px #fde2e1}
 .dt tr.cxrow td{color:#98a1b0}
 .amt-cx{text-decoration:line-through;color:#b42318;font-weight:700}
 .algrid{border:1px solid var(--line);border-radius:4px;background:#fff;box-shadow:var(--shadow);overflow:hidden}
@@ -2365,6 +2368,99 @@ if (String(ms.name || '').indexOf('+') >= 0) return '연결된 수강권: ' + ms
 return '연결된 수강권: ' + ms.name + ' · 기간·횟수를 저장하면 수강권과 회원카드에 바로 반영됩니다.';
 }
 function setInputVal(id, v) { var el = document.getElementById(id); if (el) el.value = v; }
+/* ══════════ v10.20 결제 상세 수정 — 상품 변경 ══════════ */
+function findPriceByName(name) {
+var ps = state.data ? state.data.products : [];
+for (var i = 0; i < ps.length; i++) {
+for (var j = 0; j < ps[i].prices.length; j++) if (String(ps[i].prices[j].name) === String(name)) return ps[i].prices[j];
+}
+return null;
+}
+function productWinText(p) {
+if (!p) return '종일';
+if (!p.windowStart) return '시간 제한 없음';
+return (productAccessKind(p) ? productAccessKind(p) + ' ' : '') + p.windowStart + '~' + p.windowEnd;
+}
+function saleEditProductOptions(selectedId) {
+var ps = state.data ? state.data.products : [];
+var out = '', hasSel = false;
+for (var i = 0; i < ps.length; i++) {
+var p = ps[i];
+if (!p.active || !p.prices || !p.prices.length) continue;
+for (var j = 0; j < p.prices.length; j++) if (p.prices[j].id === selectedId) hasSel = true;
+}
+if (!hasSel && selectedId) {
+var cur = findPrice(selectedId);
+out += '<option value="' + esc(selectedId) + '" selected>' + esc((cur ? cur.name : '현재 상품') + ' · 현재 상품 (판매중지)') + '</option>';
+}
+for (var a = 0; a < ps.length; a++) {
+var p2 = ps[a];
+if (!p2.active || !p2.prices || !p2.prices.length) continue;
+out += '<optgroup label="' + esc(p2.name + ' · ' + productWinText(p2) + (p2.sessionUse ? ' · 횟수권' : ' · 기간권')) + '">';
+for (var b = 0; b < p2.prices.length; b++) {
+var pr = p2.prices[b];
+out += '<option value="' + esc(pr.id) + '"' + (pr.id === selectedId ? ' selected' : '') + '>' +
+esc(pr.name) + ' · ' + won(pr.price) + ' · ' + pr.months + '개월' + (pr.sessions ? ' · ' + pr.sessions + '회' : '') +
+(priceComboSessions(pr) ? ' · 결합상품(레슨 분리)' : '') + '</option>';
+}
+out += '</optgroup>';
+}
+return out;
+}
+function updateSaleEditProductNote() {
+var note = document.getElementById('sxProductNote');
+if (!note || !state.form || state.form.mode !== 'saleedit') return;
+var sel = document.getElementById('sxProduct');
+var selId = sel ? sel.value : '';
+var pr = findPrice(selId);
+var p = productOfPrice(pr);
+var org = state.form.saleEditOrigin || {};
+if (!pr || !p) { note.className = 'splitnote'; note.innerHTML = ''; return; }
+var win = productWinText(p);
+var same = selId === (org.priceId || '');
+var line1 = '<b>' + esc(pr.name) + '</b> · ' + won(pr.price) + ' · ' + pr.months + '개월 · ' + esc(win) + (p.sessionUse ? ' · 총 ' + (pr.sessions || 0) + '회' : '');
+var line2 = '';
+if (!same) {
+var diff = (Number(pr.price) || 0) - (Number(org.price) || 0);
+line2 = '기존 <b>' + esc(org.name || '') + '</b> (' + won(org.price) + ') → 새 상품가 ' + won(pr.price) +
+' · 차액 ' + (diff === 0 ? '0원' : (diff > 0 ? '+' : '-') + won(Math.abs(diff)));
+if ((org.win || '') !== win) line2 += ' · 입장시간 ' + esc(org.win || '') + ' → ' + esc(win) + ' (키오스크 출석제한 즉시 반영)';
+if (org.sessionBased && !p.sessionUse) line2 += ' · 횟수제 → 기간제로 바뀌어 총/잔여 횟수는 0이 됩니다';
+if (!org.sessionBased && p.sessionUse) line2 += ' · 기간제 → 횟수제로 바뀌어 총/잔여 횟수를 새 상품 횟수로 채웠습니다(필요 시 직접 수정)';
+if (priceComboSessions(pr)) line2 += ' · 결합상품 가격입니다. 레슨권은 따로 분리 등록되지 않습니다';
+} else {
+line2 = '현재 상품과 같습니다 — 상품을 바꾸지 않으면 저장해도 그대로입니다';
+}
+note.className = same ? 'splitnote' : 'splitnote ok';
+note.innerHTML = line1 + '<br>' + line2;
+}
+function saleEditProductPick() {
+if (!state.form || state.form.mode !== 'saleedit') return;
+var sel = document.getElementById('sxProduct');
+if (!sel) return;
+var pr = findPrice(sel.value);
+var p = productOfPrice(pr);
+if (!pr || !p) return;
+var org = state.form.saleEditOrigin || {};
+var changed = sel.value !== (org.priceId || '');
+state.form.pickedSession = !!p.sessionUse;
+var cr = document.getElementById('sxCountRow');
+if (cr) cr.style.display = p.sessionUse ? '' : 'none';
+if (p.sessionUse) {
+setInputVal('sxTotal', String(pr.sessions || 0));
+setInputVal('sxRemain', String(pr.sessions || 0));
+}
+if (changed && Number(pr.months || 0) !== Number(state.form.saleEditMonths || 0)) {
+var sd = textOf('sxStart');
+var ne = addDaysUi(sd, Number(pr.months || 0) * 30 - 1);
+if (ne) setInputVal('sxEnd', ne);
+}
+if (changed) {
+setInputVal('sxAmount', commaNumber(pr.price));
+saleEditSync(false);
+}
+updateSaleEditProductNote();
+}
 function openSaleEdit(rowNo) {
 var s = findSaleByRow(rowNo);
 if (!s) { showToast('수정할 결제를 찾을 수 없습니다.', true); return; }
@@ -2374,7 +2470,17 @@ var m = findMember(s.memberId) || findMember(state.memberId);
 if (!m) { showToast('회원을 찾을 수 없습니다.', true); return; }
 var method = saleEditMethodOf(s);
 var ms = saleMembership(m, s) || msOfSale(m, s);
-state.form = { mode: 'saleedit', saleRow: Number(rowNo), memberId: m.id, paymentMethod: method, withMs: !!ms, hasCounts: !!(ms && ms.sessionBased) };
+var msIsChild = isSplitChildMs(ms);
+var msUiLocked = !!(ms && (ms.status === '환불' || ms.status === '양도'));
+var canProd = !!ms && !msIsChild && !msUiLocked;
+var curPriceId = '';
+if (ms) { curPriceId = ms.priceId || ''; if (!curPriceId) { var fp = findPriceByName(ms.name); curPriceId = fp ? fp.id : ''; } }
+var curPr = findPrice(curPriceId);
+var curProdObj = curPr ? productOfPrice(curPr) : null;
+state.form = { mode: 'saleedit', saleRow: Number(rowNo), memberId: m.id, paymentMethod: method, withMs: !!ms, hasCounts: !!(ms && ms.sessionBased),
+  saleEditPriceId: curPriceId, canChangeProd: canProd, saleEditMonths: ms ? (Number(ms.months) || 0) : 0,
+  pickedSession: !!(ms && ms.sessionBased),
+  saleEditOrigin: { priceId: curPriceId, name: ms ? ms.name : '', price: Number(s.amount) || 0, win: productWinText(curProdObj), sessionBased: !!(ms && ms.sessionBased) } };
 var sp = saleSplit(s);
 var h = '<h2>결제 상세 수정</h2><div class="sub">' + esc(s.name) + ' · ' + esc(s.label) + '</div>';
 h += '<div class="row2"><div class="field"><label>결제일</label><input id="sxDate" type="date" value="' + esc(dateInputValue(s.date)) + '"></div>' +
@@ -2386,11 +2492,18 @@ h += '<div class="row2"><div class="field"><label>카드 금액</label><input id
 '<div class="field"><label>현금 금액</label><input id="sxCash" type="text" inputmode="numeric" class="amtin" value="' + commaNumber(sp.cash) + '" onchange="saleEditSync()"></div></div>';
 h += '<div class="field"><label>미수</label><input id="sxUnpaid" type="text" inputmode="numeric" class="amtin" value="' + commaNumber(sp.unpaid) + '" onchange="saleEditSync()"><div class="splitnote" id="sxMoneyNote"></div></div>';
 if (ms) {
+if (canProd) {
+h += '<div class="field"><label>상품 변경</label><select id="sxProduct" onchange="saleEditProductPick()">' + saleEditProductOptions(curPriceId) + '</select>' +
+'<div class="splitnote" id="sxProductNote"></div></div>';
+} else {
+h += '<div class="field"><label>상품</label><input type="text" value="' + esc(ms.name) + '" readonly><div class="hint">' +
+(msIsChild ? '결합상품 분리 레슨권은 상품을 바꿀 수 없습니다.' : '환불·양도된 수강권은 상품을 바꿀 수 없습니다.') + '</div></div>';
+}
 h += '<div class="row2"><div class="field"><label>수강 시작일</label><input id="sxStart" type="date" value="' + esc(dateInputValue(ms.start)) + '"></div>' +
 '<div class="field"><label>수강 종료일</label><input id="sxEnd" type="date" value="' + esc(dateInputValue(ms.end)) + '"></div></div>';
-if (ms.sessionBased) {
-h += '<div class="row2"><div class="field"><label>총 횟수</label><input id="sxTotal" type="number" min="0" inputmode="numeric" value="' + esc(String(ms.total)) + '"></div>' +
-'<div class="field"><label>잔여 횟수</label><input id="sxRemain" type="number" min="0" inputmode="numeric" value="' + esc(String(ms.remain)) + '"></div></div>';
+if (ms.sessionBased || canProd) {
+h += '<div id="sxCountRow"' + (ms.sessionBased ? '' : ' style="display:none"') + '><div class="row2"><div class="field"><label>총 횟수</label><input id="sxTotal" type="number" min="0" inputmode="numeric" value="' + esc(String(ms.total)) + '"></div>' +
+'<div class="field"><label>잔여 횟수</label><input id="sxRemain" type="number" min="0" inputmode="numeric" value="' + esc(String(ms.remain)) + '"></div></div></div>';
 }
 h += '<div class="hint" id="sxLinkNote">' + esc(saleEditMsNote(ms)) + '</div>';
 } else {
@@ -2400,6 +2513,7 @@ h += '<div class="field"><label>메모</label><textarea id="sxMemo" rows="2">' +
 h += '<div class="modal-actions"><button onclick="cancelSaleEdit()">취소</button><button class="primary" onclick="submitSaleEdit()">저장</button></div>';
 openModal(h);
 saleEditSync(true);
+updateSaleEditProductNote();
 }
 function cancelSaleEdit() {
 if (!state.form || state.form.mode !== 'saleedit') { closeModal(); return; }
@@ -2455,6 +2569,11 @@ showToast('카드 ' + comma(card) + ' + 현금 ' + comma(cash) + ' + 미수 ' + 
 return;
 }
 var patch = { date: date, method: method, amount: amount, discount: discount, cardAmount: card, cashAmount: cash, unpaid: unpaid, teacher: textOf('sxTeacher'), memo: textOf('sxMemo') };
+if (state.form.canChangeProd) {
+var pickedId = textOf('sxProduct');
+var orgId = (state.form.saleEditOrigin && state.form.saleEditOrigin.priceId) || '';
+if (pickedId && pickedId !== orgId) patch.priceId = pickedId;
+}
 if (state.form.withMs) {
 var sd = textOf('sxStart'), ed = textOf('sxEnd');
 if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed)) { showToast('시작일·종료일을 정확히 입력해 주세요.', true); return; }
@@ -2462,7 +2581,8 @@ if (ed < sd) { showToast('종료일이 시작일보다 빠릅니다.', true); re
 patch.startDate = sd;
 patch.endDate = ed;
 }
-if (state.form.hasCounts) {
+var sendCounts = state.form.canChangeProd ? !!state.form.pickedSession : !!state.form.hasCounts;
+if (sendCounts) {
 var tv = Math.round(parseAmount(textOf('sxTotal')));
 var rv = Math.round(parseAmount(textOf('sxRemain')));
 if (tv < 0 || rv < 0) { showToast('횟수는 0회보다 작을 수 없습니다.', true); return; }
@@ -2589,6 +2709,43 @@ var d = parseDate(s);
 if (!d) return '';
 return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
+/* v10.20 — 24시간 형식(HH:MM) 시간 입력 (브라우저 오전/오후 강제 없음) */
+function normTime24(raw) {
+var s = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, '');
+if (!s) return '';
+var hh, mm, d;
+if (s.indexOf(':') >= 0) {
+var parts = s.split(':');
+var hd = String(parts[0] || '').replace(/[^0-9]/g, '');
+var md = String(parts[1] || '').replace(/[^0-9]/g, '');
+if (!hd || hd.length > 2 || md.length > 2) return '';
+if (parts.length > 2 && String(parts[2] || '').replace(/[^0-9]/g, '') !== '') return '';
+hh = Number(hd); mm = md === '' ? 0 : Number(md);
+} else {
+d = s.replace(/[^0-9]/g, '');
+if (!d || d.length > 4) return '';
+if (d.length <= 2) { hh = Number(d); mm = 0; }
+else if (d.length === 3) { hh = Number(d.substr(0, 1)); mm = Number(d.substr(1, 2)); }
+else { hh = Number(d.substr(0, 2)); mm = Number(d.substr(2, 2)); }
+}
+if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+return pad2(hh) + ':' + pad2(mm);
+}
+function fmtTime24Field(el) {
+if (!el) return;
+var raw = String(el.value || '').trim();
+if (raw === '') { el.value = ''; el.className = 't24'; return; }
+var v = normTime24(raw);
+if (v) { el.value = v; el.className = 't24'; }
+else { el.className = 't24 bad'; }
+}
+function t24Input(el) {
+if (el && String(el.className || '').indexOf('bad') >= 0) el.className = 't24';
+}
+function t24Key(ev, el) {
+if (!ev) return;
+if (ev.key === 'Enter') { fmtTime24Field(el); ev.preventDefault(); if (typeof el.blur === 'function') el.blur(); }
+}
 function renderNumHistory(res) {
 var ms = res.membership;
 var m = findMember(res.memberId) || findMember(state.memberId);
@@ -2620,7 +2777,7 @@ if (!gridN) {
 h += '<div class="daylist"><div class="empty">아직 출석 기록이 없습니다.</div></div>';
 } else {
 h += '<div class="dsales numgridwrap"><table class="numgrid"><thead><tr>' +
-'<th>회차</th><th>강사</th><th>레슨일</th><th>예약시간</th><th>방문시간</th><th>메모</th><th>관리</th>' +
+'<th>회차</th><th>강사</th><th>레슨일</th><th>예약시간<div class="t24hd">24시 HH:MM</div></th><th>방문시간<div class="t24hd">24시 HH:MM</div></th><th>메모</th><th>관리</th>' +
 '</tr></thead><tbody>';
 for (var i = 0; i < gridN; i++) {
 var s = asc[i] || null;
@@ -2630,8 +2787,8 @@ h += '<tr>' +
 '<td class="no">' + (i + 1) + (s ? '<div class="nres">' + badge(s.result) + '</div>' : '') + '</td>' +
 '<td><span class="lnt">' + esc(teacher || '미지정') + (fromMember && teacher ? '<span class="lntd">담당강사</span>' : '') + '</span></td>' +
 '<td><input id="ln_d_' + i + '" type="date" value="' + esc(s ? dateInputValue(s.date) : '') + '"></td>' +
-'<td><input id="ln_p_' + i + '" type="time" value="' + esc(s ? (s.plan || '') : '') + '"></td>' +
-'<td><input id="ln_v_' + i + '" type="time" value="' + esc(s ? (s.inTime || '') : '') + '">' +
+'<td><input id="ln_p_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="14:00" autocomplete="off" value="' + esc(s ? (s.plan || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></td>' +
+'<td><input id="ln_v_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="14:00" autocomplete="off" value="' + esc(s ? (s.inTime || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)">' +
 (s && s.outTime ? '<div class="otime">퇴실 ' + esc(s.outTime) + '</div>' : '') + '</td>' +
 '<td><input id="ln_m_' + i + '" type="text" maxlength="200" list="lnMemoList" value="' + esc(s ? (s.memo || '') : '') + '"></td>' +
 '<td class="act">' + (s ? '<button class="small" onclick="deleteAttendanceRow(' + s.row + ',1)">삭제</button>' : '-') + '</td>' +
@@ -2640,7 +2797,7 @@ h += '<tr>' +
 }
 h += '</tbody></table></div>';
 }
-h += '<p class="hint" style="font-size:13px;color:#6b7280">* 레슨일을 넣고 <b>등록 / 수정</b>을 누르면 그 회차가 차감되고 잔여 횟수가 줄어듭니다. 레슨일을 지우고 저장하거나 <b>삭제</b>하면 그 회차의 잔여 횟수가 다시 생깁니다. <b>강사는 메인 회원카드 담당강사를 따릅니다</b>(회차 창에서는 바꿀 수 없습니다).</p>' +
+h += '<p class="hint" style="font-size:13px;color:#6b7280">* 레슨일을 넣고 <b>등록 / 수정</b>을 누르면 그 회차가 차감되고 잔여 횟수가 줄어듭니다. 레슨일을 지우고 저장하거나 <b>삭제</b>하면 그 회차의 잔여 횟수가 다시 생깁니다. <b>강사는 메인 회원카드 담당강사를 따릅니다</b>(회차 창에서는 바꿀 수 없습니다).<br>* 예약시간·방문시간은 <b>24시간 형식</b>(00:00~23:59)입니다 — <b>14:00</b>, <b>19:30</b>처럼 넣거나 숫자만 <b>1400</b>·<b>1930</b>으로 입력하면 자동 변환됩니다(오전/오후 없음).</p>' +
 '<datalist id="lnMemoList"><option value="관리자출석"><option value="개인레슨"><option value="OT"><option value="보강"><option value="노쇼"></datalist>' +
 '<div class="modal-actions"><button onclick="closeModal()">닫기</button>' +
 '<button class="primary" onclick="submitLessonLedger()">등록 / 수정</button></div>';
@@ -2652,11 +2809,17 @@ var id = state.form.membershipId;
 var n = state.form.gridN || 0;
 var rows = [];
 for (var i = 0; i < n; i++) {
+var rawPlan = String(textOf('ln_p_' + i) || '').trim();
+var rawVisit = String(textOf('ln_v_' + i) || '').trim();
+var plan24 = rawPlan === '' ? '' : normTime24(rawPlan);
+var visit24 = rawVisit === '' ? '' : normTime24(rawVisit);
+if (rawPlan !== '' && !plan24) { var ep = document.getElementById('ln_p_' + i); if (ep) { ep.className = 't24 bad'; try { ep.focus(); } catch (e) {} } showToast('예약시간을 24시간 형식(HH:MM, 00:00~23:59)으로 입력해 주세요. (' + rawPlan + ')', true); return; }
+if (rawVisit !== '' && !visit24) { var evl = document.getElementById('ln_v_' + i); if (evl) { evl.className = 't24 bad'; try { evl.focus(); } catch (e2) {} } showToast('방문시간을 24시간 형식(HH:MM, 00:00~23:59)으로 입력해 주세요. (' + rawVisit + ')', true); return; }
 rows.push({
 row: textOf('ln_r_' + i),
 date: textOf('ln_d_' + i),
-plan: textOf('ln_p_' + i),
-visit: textOf('ln_v_' + i),
+plan: plan24,
+visit: visit24,
 memo: textOf('ln_m_' + i)
 });
 }
@@ -2735,7 +2898,7 @@ h += '</div>';
 if (d <= today) {
 h += '<div class="addatt"><b style="font-size:13.5px">관리자 출석 추가</b>' +
 '<div class="row2"><div class="field"><label>수강권</label><select id="adMs">' + (msOpts || '<option value="">수강권 없음</option>') + '</select></div>' +
-'<div class="field"><label>입실 시각 (선택)</label><input id="adTime" type="text" placeholder="' + (esc(String(res.today || today)) === esc(d) ? '비우면 10:00' : '10:00') + '"></div></div>' +
+'<div class="field"><label>입실 시각 (24시간, 선택)</label><input id="adTime" type="text" inputmode="numeric" maxlength="5" placeholder="' + (esc(String(res.today || today)) === esc(d) ? '비우면 10:00 · 예 14:00' : '예 14:00') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></div></div>' +
 '<div class="hint" style="font-size:13px;color:#6b7280;margin:2px 0 6px">레슨권·횟수권은 이 화면에서 <b>횟수를 차감하지 않습니다</b>. 횟수는 파란 <b>[개인예약]</b> 회차 창에서 레슨일을 넣어 차감합니다.</div>' +
 '<button class="primary" onclick="submitAdminAtt()">이 날짜로 출석 추가</button></div>';
 } else {
@@ -2749,8 +2912,11 @@ if (!state.form || state.form.mode !== 'calday') return;
 var f = state.form;
 var msId = textOf('adMs');
 if (!msId) { showToast('수강권을 선택해 주세요.', true); return; }
+var adRaw = String(textOf('adTime') || '').trim();
+var adT24 = adRaw === '' ? '' : normTime24(adRaw);
+if (adRaw !== '' && !adT24) { showToast('입실 시각을 24시간 형식(HH:MM, 00:00~23:59)으로 입력해 주세요. (' + adRaw + ')', true); return; }
 setBusy(true);
-callServer('addAdminAttendance', [f.memberId, msId, f.date, textOf('adTime')], function (res) {
+callServer('addAdminAttendance', [f.memberId, msId, f.date, adT24], function (res) {
 setBusy(false);
 if (!res || !res.ok) { showToast((res && res.message) || '출석을 넣지 못했습니다.', true); return; }
 showToast(res.message); loadAll();
@@ -6049,6 +6215,13 @@ openSaleDetail: openSaleDetail,
 openSaleDetailByRow: openSaleDetailByRow,
 showSaleDetail: showSaleDetail,
 openSaleEdit: openSaleEdit,
+saleEditProductPick: saleEditProductPick,
+updateSaleEditProductNote: updateSaleEditProductNote,
+saleEditProductOptions: saleEditProductOptions,
+normTime24: normTime24,
+fmtTime24Field: fmtTime24Field,
+t24Key: t24Key,
+t24Input: t24Input,
 cancelSaleEdit: cancelSaleEdit,
 submitSaleEdit: submitSaleEdit,
 saleEditSync: saleEditSync,

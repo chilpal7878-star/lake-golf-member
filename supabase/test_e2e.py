@@ -256,7 +256,70 @@ ok('락커 결제 기간 수정 거부', bad.get('ok') is False and '연결된 �
 r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'memo': '락커 메모 수정', 'method': '현금', 'amount': 20000, 'discount': 0, 'cardAmount': 0, 'cashAmount': 20000, 'unpaid': 0}})
 ok('락커 결제 정보 수정 ok(현금)', r.get('ok') is True and r['sale']['method'] == '현금' and r['sale']['cashAmount'] == 20000 and r['sale']['memo'] == '락커 메모 수정', r)
 
+print('== 5b. 결제 상세 수정 — 상품 변경(v10.20) ==')
+r = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '상품변경회원', 'phone': '010-4444-2222', 'gender': '여', 'teacher': '이원프로', 'group': '체험',
+    'items': [{'priceId': 'PR015'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False, 'memo': '상품변경테스트'}})
+ok('상품변경회원 등록(주간 이용권 3개월)', r.get('ok') is True, r)
+TM_PRD = r.get('memberId'); MS_PRD = r.get('membershipId')
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_PRD})
+msp = nh.get('membership') or {}
+ok('변경 전: 주간 이용권 3개월 · PRD03/PR015 · 07:00~15:00 · 오전권 · 기간제', nh.get('ok') is True and msp.get('name') == '주간 이용권 3개월' and msp.get('priceId') == 'PR015' and msp.get('productId') == 'PRD03' and msp.get('windowStart') == '07:00' and msp.get('windowEnd') == '15:00' and msp.get('windowKind') == '오전권' and msp.get('window') == '07:00~15:00' and msp.get('sessionBased') is False and msp.get('end') == ds(89), msp)
+lkp = rpc('gm_kiosk_lookup', {'p_suffix': '2222'})
+mit = next(x for x in lkp['matches'][0]['memberships'] if x['id'] == MS_PRD)
+ok('키오스크 조회: 변경 전 오전권 07:00~15:00', mit['windowStart'] == '07:00' and mit['windowEnd'] == '15:00' and mit['windowKind'] == '오전권', mit)
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+sale_prd = next(x for x in d['sales_all_top'] if x['member_id'] == TM_PRD and x['kind'] == '신규')
+row_prd = sale_prd['id']
+ok('상품변경회원 매출 390000 · 주간 이용권 3개월', float(sale_prd['amount']) == 390000 and sale_prd['membership_name'] == '주간 이용권 3개월', sale_prd)
+# (a) 거부 검증
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {'priceId': 'PR999'}})
+ok('없는 상품(가격행)으로 변경 거부', bad.get('ok') is False and '찾을 수 없습니다' in bad.get('message', ''), bad)
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_l['id']), 'p_patch': {'priceId': 'PR006'}})
+ok('결합상품 분리 레슨권은 상품 변경 거부', bad.get('ok') is False and '분리 레슨권' in bad.get('message', ''), bad)
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'priceId': 'PR006'}})
+ok('연결 수강권 없는 락커 결제는 상품 변경 거부', bad.get('ok') is False and '연결된 수강권이 없어' in bad.get('message', ''), bad)
+# (b) 주간 이용권 3개월 → 종일 이용권 3개월 (추가금 60,000원: 390,000 → 450,000)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {
+    'priceId': 'PR006', 'amount': 450000, 'discount': 0, 'method': '카드', 'cardAmount': 450000, 'cashAmount': 0, 'unpaid': 0,
+    'startDate': TODAY, 'endDate': ds(89)}})
+msp = r.get('membership') or {}
+ok('상품 변경 ok: 주간 이용권 3개월 → 종일 이용권 3개월 (07:00~15:00 → 07:00~23:00)', r.get('ok') is True and msp.get('name') == '종일 이용권 3개월' and msp.get('priceId') == 'PR006' and msp.get('productId') == 'PRD02' and msp.get('months') == 3 and msp.get('sessionBased') is False and msp.get('windowStart') == '07:00' and msp.get('windowEnd') == '23:00' and msp.get('windowKind') == '종일권' and msp.get('window') == '07:00~23:00' and msp.get('paid') == 450000 and msp.get('end') == ds(89), r)
+ok('매출 행 새 상품명 · 금액 · 카드 450000', r['sale']['product'] == '종일 이용권 3개월' and r['sale']['amount'] == 450000 and r['sale']['cardAmount'] == 450000 and r['sale']['method'] == '카드', r.get('sale'))
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+msp_row = next(x for x in d['memberships'] if x['id'] == MS_PRD)
+ok('수강권 행: price_id PR006 · product_id PRD02 · 이름·분류 · 메모 [상품변경]', msp_row['price_id'] == 'PR006' and msp_row['product_id'] == 'PRD02' and msp_row['name'] == '종일 이용권 3개월' and msp_row['category'] == 'GDR' and msp_row['months'] == 3 and '[상품변경]' in msp_row['memo'] and '주간 이용권 3개월 → 종일 이용권 3개월' in msp_row['memo'], msp_row.get('memo'))
+sale_prd2 = next(x for x in d['sales_all_top'] if x['id'] == row_prd)
+ok('매출내역 상품명 갱신 · 수강권 연결 유지', sale_prd2['member_id'] == TM_PRD and sale_prd2['membership_name'] == '종일 이용권 3개월' and float(sale_prd2['amount']) == 450000, sale_prd2.get('membership_name'))
+hh = rpc('gm_membership_history', {'p_pin': PIN, 'p_id': MS_PRD})
+row_hist = next((x for x in hh['rows'] if x['kind'] == '상품변경'), None)
+ok('수강권 이력: 구분 상품변경 · 상품·가격행·입장시간 상세 · 금액 450000', row_hist is not None and '주간 이용권 3개월 → 종일 이용권 3개월' in row_hist['detail'] and 'PR015 → PR006' in row_hist['detail'] and '07:00~15:00 → 07:00~23:00' in row_hist['detail'] and row_hist['amount'] == 450000, hh.get('rows'))
+lkp = rpc('gm_kiosk_lookup', {'p_suffix': '2222'})
+mit = next(x for x in lkp['matches'][0]['memberships'] if x['id'] == MS_PRD)
+ok('키오스크 출석제한 즉시 종일권(07:00~23:00) 반영', mit['windowStart'] == '07:00' and mit['windowEnd'] == '23:00' and mit['windowKind'] == '종일권' and mit['window'] == '07:00~23:00', mit)
+# (c) p_price_id 별칭 + 기간(개월)이 바뀌면 종료일 자동 계산(시작+개월×30−1)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {
+    'p_price_id': 'PR007', 'amount': 690000, 'cardAmount': 690000}})
+msp = r.get('membership') or {}
+ok('p_price_id 별칭: 종일 이용권 6개월 · 종료일 자동 +179일 · 690000', r.get('ok') is True and msp.get('name') == '종일 이용권 6개월' and msp.get('months') == 6 and msp.get('end') == ds(179) and msp.get('priceId') == 'PR007' and msp.get('paid') == 690000, r)
+# (d) 횟수제 상품(레슨권 3개월 20회)으로 변경 → 총/잔여 횟수 채우고 횟수제 Y
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {'priceId': 'PR003', 'amount': 580000, 'cardAmount': 580000}})
+msp = r.get('membership') or {}
+ok('횟수제(레슨권 3개월 20회)로 변경: 총20/잔여20 · 횟수제 Y · 종료일 +89일', r.get('ok') is True and msp.get('name') == '레슨권 3개월 20회' and msp.get('productId') == 'PRD01' and msp.get('sessionBased') is True and msp.get('total') == 20 and msp.get('remain') == 20 and msp.get('months') == 3 and msp.get('end') == ds(89), r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_PRD})
+ok('num_history: 횟수제 Y · 총20/잔여20/출석0', nh.get('ok') is True and nh.get('sessionBased') is True and nh.get('total') == 20 and nh.get('remain') == 20 and nh.get('attended') == 0, nh)
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {'priceId': 'PR005', 'total': 5}})
+ok('기간제 상품으로 바꾸며 횟수 지정은 거부', bad.get('ok') is False and '기간제' in bad.get('message', ''), bad)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {'priceId': 'PR005', 'amount': 220000, 'cardAmount': 220000, 'startDate': TODAY, 'endDate': ds(29)}})
+msp = r.get('membership') or {}
+ok('기간제(종일 이용권 1개월)로 되돌리기: 총0/잔여0 · 횟수제 N', r.get('ok') is True and msp.get('name') == '종일 이용권 1개월' and msp.get('sessionBased') is False and msp.get('total') == 0 and msp.get('remain') == 0 and msp.get('months') == 1 and msp.get('end') == ds(29), r)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(row_prd), 'p_patch': {'priceId': 'PR005', 'memo': '같은 상품 재선택'}})
+ok('현재와 같은 상품이면 일반 수정(상품 변경 없음)', r.get('ok') is True and r['membership']['name'] == '종일 이용권 1개월' and r['sale']['memo'] == '같은 상품 재선택' and all(x['kind'] != '상품변경' or '같은' not in (x.get('detail') or '') for x in rpc('gm_membership_history', {'p_pin': PIN, 'p_id': MS_PRD})['rows']), r)
+
 print('== 6. 락커 배정·변경·반납 ==')
+# 2번 락커는 실제 회원이 쓰고 있을 수 있으므로 락커경쟁자는 비어 있는 번호를 씁니다.
+_used_lockers = set(x['locker_no'] for x in base0.get('locker_assign', []) if x.get('status') == '사용')
+FREE_FOR_TMO = next(str(n) for n in (7, 8, 9, 10, 11, 12) if n not in _used_lockers)
 r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': '3', 'p_member_id': TM, 'p_months': '1', 'p_memo': '추가', 'p_locker_pin': '1111',
                              'p_pay': {'paymentMethod': '카드', 'cardAmount': '', 'cashAmount': ''}})
 ok('assignLocker 3번 ok(상단 10000×1)', r.get('ok') is True and r.get('lockerNo') == 3 and r.get('amount') == 10000 and r.get('end') == ds(29) and r.get('method') == '카드', r)
@@ -265,8 +328,8 @@ ok('락커경쟁자 회원 등록', rt.get('ok') is True, rt)
 TMO = rt.get('memberId')
 bad = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': '1', 'p_member_id': TMO, 'p_months': '1', 'p_locker_pin': '', 'p_pay': {'paymentMethod': '카드'}})
 ok('이미 남이 쓰는 락커(1번) 배정 거부', bad.get('ok') is False and '사용 중' in bad.get('message', ''), bad)
-r2 = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': '2', 'p_member_id': TMO, 'p_months': '1', 'p_locker_pin': '', 'p_pay': {'paymentMethod': '카드'}})
-ok('락커경쟁자 락커 2번 배정 ok', r2.get('ok') is True and r2.get('lockerNo') == 2, r2)
+r2 = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_FOR_TMO, 'p_member_id': TMO, 'p_months': '1', 'p_locker_pin': '', 'p_pay': {'paymentMethod': '카드'}})
+ok('락커경쟁자 락커 %s번 배정 ok' % FREE_FOR_TMO, r2.get('ok') is True and r2.get('lockerNo') == int(FREE_FOR_TMO), r2)
 r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': '3', 'p_member_id': TM, 'p_months': '1', 'p_memo': '연장', 'p_locker_pin': '', 'p_pay': {'paymentMethod': '현금'}})
 ok('같은 회원 락커 3번 연장(기존 종료일 다음날부터)', r.get('ok') is True and r.get('end') == ds(59) and r.get('method') == '현금', r)
 # 4칸 제한
@@ -278,8 +341,8 @@ r = rpc('gm_release_locker', {'p_pin': PIN, 'p_no': '4'})
 ok('releaseLocker 4번 ok', r.get('ok') is True, r)
 r = rpc('gm_change_locker', {'p_pin': PIN, 'p_from': '3', 'p_to': '4', 'p_memo': '', 'p_locker_pin': ''})
 ok('changeLocker 3→4 ok', r.get('ok') is True and r.get('from') == 3 and r.get('to') == 4 and r.get('pin') == '' and r.get('end') == ds(59), r)
-r = rpc('gm_change_locker', {'p_pin': PIN, 'p_from': '4', 'p_to': '2', 'p_memo': '', 'p_locker_pin': ''})
-ok('남의 락커(2번)로 변경 거부', r.get('ok') is False and '사용 중' in r.get('message', ''), r)
+r = rpc('gm_change_locker', {'p_pin': PIN, 'p_from': '4', 'p_to': FREE_FOR_TMO, 'p_memo': '', 'p_locker_pin': ''})
+ok('남의 락커(%s번)로 변경 거부' % FREE_FOR_TMO, r.get('ok') is False and '사용 중' in r.get('message', ''), r)
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 a3 = [x for x in d['locker_assign'] if x['locker_no'] == 3 and x['member_id'] == TM]
 a4 = next(x for x in d['locker_assign'] if x['locker_no'] == 4 and x['member_id'] == TM and x['status'] == '사용')
@@ -349,6 +412,29 @@ ATT1 = nh['sessions'][0]['row']
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
     {'row': str(ATT1), 'date': TODAY, 'plan': '14:00', 'visit': '', 'memo': 'OT'}]})
 ok('동일 내용 저장은 skipped(잔여 유지)', r.get('ok') is True and r.get('skipped') == 1 and r.get('remain') == 21, r)
+# v10.20: 24시간제 시간 저장 (오전/오후 없이 HH:MM)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
+ok('24시간 저장 확인: 예약시간 14:00', nh['sessions'][0].get('plan') == '14:00' and nh['sessions'][0].get('date') == TODAY, nh['sessions'][0])
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
+    {'row': str(ATT1), 'date': TODAY, 'plan': '19:30', 'visit': '19:30', 'memo': 'OT'}]})
+ok('예약·방문시간 19:30 저장 ok', r.get('ok') is True and r.get('updated') == 1 and r.get('remain') == 21, r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
+s0 = next(x for x in nh['sessions'] if x['row'] == ATT1)
+ok('num_history: 예약 19:30 · 방문(inTime) 19:30 (24시간)', s0['plan'] == '19:30' and s0['inTime'] == '19:30' and s0['at'].endswith(' 19:30'), s0)
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
+    {'row': str(ATT1), 'date': TODAY, 'plan': '1930', 'visit': '1945', 'memo': 'OT'}]})
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
+s0 = next(x for x in nh['sessions'] if x['row'] == ATT1)
+ok('숫자만 1930/1945 → 19:30/19:45 로 정규화', r.get('ok') is True and r.get('updated') == 1 and s0['plan'] == '19:30' and s0['inTime'] == '19:45', (r, s0))
+bad = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
+    {'row': str(ATT1), 'date': TODAY, 'plan': '25:61', 'visit': '', 'memo': 'OT'}]})
+ok('24시간 범위 밖(25:61) 예약시간 거부', bad.get('ok') is False and '24시간' in bad.get('message', ''), bad)
+bad = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
+    {'row': str(ATT1), 'date': TODAY, 'plan': '14:00', 'visit': '2460', 'memo': 'OT'}]})
+ok('24시간 범위 밖(2460) 방문시간 거부', bad.get('ok') is False and '방문시간' in bad.get('message', ''), bad)
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
+    {'row': str(ATT1), 'date': TODAY, 'plan': '14:00', 'visit': '', 'memo': 'OT'}]})
+ok('ATT1 원래 값(14:00 · 방문 없음)으로 복원', r.get('ok') is True and r.get('updated') == 1 and r.get('remain') == 21, r)
 # 수정 (예약시간 변경)
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
     {'row': str(ATT1), 'date': TODAY, 'plan': '15:00', 'visit': '', 'memo': 'OT'}]})
@@ -589,7 +675,7 @@ for n, det in FAILS:
 
 # ── 정리 (관리 토큰이 있을 때만): 테스트가 만든 회원·행 제거, 기준 시드는 유지 ──────
 if TOKEN and not DRY:
-    members = [x for x in (TM, TM2, TM3, globals().get('TMO')) if x]
+    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD')) if x]
     stmts = []
     if members:
         inlist = ",".join("'%s'" % x for x in members)
@@ -598,13 +684,14 @@ if TOKEN and not DRY:
             "delete from public.gm_attendance where member_id in (%s)" % inlist,
             "delete from public.gm_sales where member_id in (%s)" % inlist,
             "delete from public.gm_locker_assign where member_id in (%s)" % inlist,
+            "delete from public.gm_alerts where member_id in (%s)" % inlist,
             "delete from public.gm_memberships where member_id in (%s)" % inlist,
             "delete from public.gm_members where id in (%s)" % inlist,
         ]
     stmts += [
-        "delete from public.gm_extend_log",
-        "delete from public.gm_income_expense",
-        "delete from public.gm_alerts",
+        "delete from public.gm_extend_log where target = '그룹:키즈'",
+        "delete from public.gm_income_expense where item = '테스트 지출'",
+        "delete from public.gm_settings where key = '전달사항' and value = ''",
         "delete from public.gm_products where id not in ('PRD01','PRD02','PRD03','PRD04')",
         "delete from public.gm_prices where id not in ('PR001','PR002','PR003','PR004','PR005','PR006','PR007','PR008','PR009','PR010','PR011','PR012','PR013','PR014','PR015','PR016','PR017','PR018','PR019','PR020','PR021','PR022')",
         "delete from public.gm_settings where key not in ('아카데미명','연락처','상단락커요금','하단락커요금','환불위약금율','환불수수료율','일일기준가','재입실대기분','운영시간','정기휴무','관리자비밀번호','강사목록')",

@@ -2589,7 +2589,7 @@ begin
   return best;
 end $$;
 
--- ── 관리자: 결제 상세 수정 (Code.gs updatePaymentDetail · v10.19) ─────────────
+-- ── 관리자: 결제 상세 수정 (Code.gs updatePaymentDetail · v10.19 · v10.20 상품 변경) ──
 create or replace function public.gm_update_payment_detail(p_pin text, p_row text, p_patch jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -2611,6 +2611,12 @@ declare
   msChanged boolean := false; msWrite boolean := false; sib public.gm_memberships%rowtype; sibChanged boolean := false;
   details text[] := '{}'; detail_text text; fresh_ms public.gm_memberships%rowtype; v_prod jsonb;
   sib_gid text; v_flag boolean;
+  -- v10.20 상품 변경
+  v_price_req text; v_change_prod boolean := false;
+  pr public.gm_prices%rowtype; pd public.gm_products%rowtype; op public.gm_products%rowtype;
+  newPriceId text; newProductId text; newName text; newCategory text; newMonths int;
+  newCountBased text; newIsSession boolean; sibIsChild boolean := false;
+  oldName text; oldPriceId text; oldProdWin text := '종일'; newProdWin text := '종일';
 begin
   if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
   perform public.gm_lock();
@@ -2682,6 +2688,28 @@ begin
   product := coalesce(t.membership_name, '');
   ms := public.gm_linked_membership_row(memberId, product, oldDate);
   v_has_ms := ms.id is not null;
+
+  -- v10.20 상품 변경(p_patch.priceId 또는 p_patch.p_price_id) — 연결된 수강권의 상품·가격행을 새 상품으로 바꿉니다.
+  v_price_req := coalesce(nullif(public.gm_trim(coalesce(v_patch->>'priceId', '')), ''),
+                          nullif(public.gm_trim(coalesce(v_patch->>'p_price_id', '')), ''), '');
+  if v_price_req <> '' then
+    if not v_has_ms then return public.gm_fail('이 결제에 연결된 수강권이 없어 상품은 바꿀 수 없습니다.'); end if;
+    if coalesce(ms.status, '') in ('환불','양도','양도완료') then
+      return public.gm_fail('환불·양도된 수강권은 상품을 바꿀 수 없습니다.');
+    end if;
+    if public.gm_is_split_child_memo(ms.memo) then
+      return public.gm_fail('결합상품 분리 레슨권은 상품을 바꿀 수 없습니다.');
+    end if;
+    if v_price_req <> coalesce(ms.price_id, '') then
+      select * into pr from public.gm_prices where id = v_price_req;
+      if not found then return public.gm_fail('선택한 상품(가격행)을 찾을 수 없습니다.'); end if;
+      select * into pd from public.gm_products where id = pr.product_id;
+      if not found then return public.gm_fail('선택한 상품 정보를 찾을 수 없습니다.'); end if;
+      if coalesce(pd.active_yn, '') = '미사용' then return public.gm_fail('판매 중지된 상품으로는 바꿀 수 없습니다.'); end if;
+      v_change_prod := true;
+    end if;
+  end if;
+
   wantDates := jsonb_exists(v_patch, 'startDate') or jsonb_exists(v_patch, 'endDate');
   wantCounts := jsonb_exists(v_patch, 'total') or jsonb_exists(v_patch, 'remain');
   if not v_has_ms and (wantDates or wantCounts) then
@@ -2698,6 +2726,20 @@ begin
   newTotal := case when v_has_ms then round(coalesce(ms.total_count,0)) else 0 end;
   newRemain := case when v_has_ms then round(coalesce(ms.remain_count,0)) else 0 end;
   msSession := v_has_ms and coalesce(ms.count_based,'') = 'Y';
+  oldName := coalesce(ms.name, '');
+  oldPriceId := coalesce(ms.price_id, '');
+  if v_change_prod then
+    newPriceId := pr.id;
+    newProductId := pr.product_id;
+    newName := public.gm_price_label(pd, pr);
+    newCategory := coalesce(nullif(pd.cat_sub, ''), pd.name, '');
+    newMonths := coalesce(nullif(pr.months, 0), 1);
+    newIsSession := coalesce(pd.session_use, '') = 'Y';
+    newCountBased := case when newIsSession then 'Y' else 'N' end;
+    msSession := newIsSession;
+    newTotal := case when newIsSession then round(coalesce(pr.total_count, 0)) else 0 end;
+    newRemain := newTotal;
+  end if;
 
   if v_has_ms and not msLocked then
     if jsonb_exists(v_patch, 'startDate') then
@@ -2709,6 +2751,10 @@ begin
       edv := public.gm_valid_ymd(v_patch->>'endDate');
       if edv = '' then return public.gm_fail('종료일을 정확히 입력해 주세요.'); end if;
       newEnd := edv;
+    end if;
+    if v_change_prod and not jsonb_exists(v_patch, 'endDate') and newMonths <> coalesce(ms.months, 1) then
+      newEnd := public.gm_add_days(newStart, newMonths * 30 - 1);
+      wantDates := true;
     end if;
     if newStart <> '' and newEnd <> '' and newEnd < newStart then
       return public.gm_fail('종료일이 시작일보다 빠릅니다.');
@@ -2737,6 +2783,7 @@ begin
   update public.gm_sales set
     at = day || ' ' || hm,
     date = day,
+    membership_name = case when v_change_prod then newName else t.membership_name end,
     method = case when haveMoney then method else t.method end,
     amount = case when haveMoney then amount else t.amount end,
     discount = case when haveMoney then discount else t.discount end,
@@ -2752,12 +2799,14 @@ begin
     prevStart := coalesce(ms.start_date,''); prevEnd := coalesce(ms.end_date,'');
     prevTotal := round(coalesce(ms.total_count,0)); prevRemain := round(coalesce(ms.remain_count,0));
     prevAmount := round(coalesce(ms.amount,0)); prevUnpaid := round(coalesce(ms.unpaid,0));
+    select * into op from public.gm_products where id = coalesce(ms.product_id, '');
+    if found and coalesce(op.attend_start, '') <> '' then oldProdWin := op.attend_start || '~' || op.attend_end; end if;
+    if v_change_prod and coalesce(pd.attend_start, '') <> '' then newProdWin := pd.attend_start || '~' || pd.attend_end; end if;
+    sib := public.gm_combo_sibling_row(ms);
     msChanged := false;
-    if wantDates then
-      if newStart <> prevStart then ms.start_date := newStart; msChanged := true; end if;
-      if newEnd <> prevEnd then ms.end_date := newEnd; msChanged := true; end if;
-    end if;
-    if wantCounts then
+    if newStart <> prevStart then ms.start_date := newStart; msChanged := true; end if;
+    if newEnd <> prevEnd then ms.end_date := newEnd; msChanged := true; end if;
+    if wantCounts or v_change_prod then
       if newTotal <> prevTotal then ms.total_count := newTotal::int; msChanged := true; end if;
       if newRemain <> prevRemain then ms.remain_count := newRemain::int; msChanged := true; end if;
     end if;
@@ -2765,12 +2814,24 @@ begin
       if amount <> prevAmount then ms.amount := amount; msChanged := true; end if;
       if unpaid <> prevUnpaid then ms.unpaid := unpaid; msChanged := true; end if;
     end if;
+    if v_change_prod then
+      if ms.price_id <> newPriceId then ms.price_id := newPriceId; msChanged := true; end if;
+      if ms.product_id <> newProductId then ms.product_id := newProductId; msChanged := true; end if;
+      if ms.name <> newName then ms.name := newName; msChanged := true; end if;
+      if ms.category <> newCategory then ms.category := newCategory; msChanged := true; end if;
+      if coalesce(ms.months, 1) <> newMonths then ms.months := newMonths; msChanged := true; end if;
+      if coalesce(ms.count_based, '') <> newCountBased then ms.count_based := newCountBased; msChanged := true; end if;
+      ms.memo := public.gm_append_line(ms.memo, '[상품변경] ' || v_today || ' ' || oldName || ' → ' || newName);
+      msChanged := true;
+    end if;
     if msChanged then
-      update public.gm_memberships set start_date = ms.start_date, end_date = ms.end_date,
-        total_count = ms.total_count, remain_count = ms.remain_count, amount = ms.amount, unpaid = ms.unpaid
+      update public.gm_memberships set price_id = ms.price_id, product_id = ms.product_id, name = ms.name,
+        category = ms.category, months = ms.months, count_based = ms.count_based,
+        start_date = ms.start_date, end_date = ms.end_date,
+        total_count = ms.total_count, remain_count = ms.remain_count, amount = ms.amount, unpaid = ms.unpaid,
+        memo = ms.memo
       where id = ms.id returning * into ms;
     end if;
-    sib := public.gm_combo_sibling_row(ms);
     if sib.id is not null then
       sibChanged := false;
       if wantDates then
@@ -2781,9 +2842,19 @@ begin
         if round(coalesce(sib.total_count,0)) <> newTotal then sib.total_count := newTotal::int; sibChanged := true; end if;
         if round(coalesce(sib.remain_count,0)) <> newRemain then sib.remain_count := newRemain::int; sibChanged := true; end if;
       end if;
+      sibIsChild := public.gm_is_split_child_memo(sib.memo);
+      if v_change_prod and sibIsChild then
+        if coalesce(sib.product_id,'') <> newProductId then sib.product_id := newProductId; sibChanged := true; end if;
+        if coalesce(sib.category,'') <> newCategory then sib.category := newCategory; sibChanged := true; end if;
+        if position('결합상품 분리 · ' || oldName || ' 포함' in coalesce(sib.memo,'')) > 0 then
+          sib.memo := replace(sib.memo, '결합상품 분리 · ' || oldName || ' 포함', '결합상품 분리 · ' || newName || ' 포함');
+          sibChanged := true;
+        end if;
+      end if;
       if sibChanged then
         update public.gm_memberships set start_date = sib.start_date, end_date = sib.end_date,
-          total_count = sib.total_count, remain_count = sib.remain_count where id = sib.id;
+          total_count = sib.total_count, remain_count = sib.remain_count,
+          product_id = sib.product_id, category = sib.category, memo = sib.memo where id = sib.id;
       end if;
     end if;
     if msChanged then
@@ -2791,7 +2862,7 @@ begin
       if wantDates and (newStart <> prevStart or newEnd <> prevEnd) then
         details := details || ('기간 ' || public.gm_dot_range(prevStart, prevEnd) || ' → ' || public.gm_dot_range(newStart, newEnd));
       end if;
-      if wantCounts and (newTotal <> prevTotal or newRemain <> prevRemain) then
+      if (wantCounts or v_change_prod) and (newTotal <> prevTotal or newRemain <> prevRemain) then
         details := details || ('총 ' || public.gm_fmt_num(prevTotal) || '회/잔여 ' || public.gm_fmt_num(prevRemain) ||
           '회 → 총 ' || public.gm_fmt_num(newTotal) || '회/잔여 ' || public.gm_fmt_num(newRemain) || '회');
       end if;
@@ -2801,9 +2872,19 @@ begin
       if haveMoney and unpaid <> prevUnpaid then
         details := details || ('미납 ' || public.gm_fmt_num(prevUnpaid) || '원 → ' || public.gm_fmt_num(unpaid) || '원');
       end if;
+      if v_change_prod then
+        details := details || ('상품 ' || oldName || ' → ' || newName);
+        if coalesce(oldPriceId,'') <> newPriceId then
+          details := details || ('가격행 ' || oldPriceId || ' → ' || newPriceId);
+        end if;
+        if oldProdWin <> newProdWin then
+          details := details || ('입장시간 ' || oldProdWin || ' → ' || newProdWin);
+        end if;
+      end if;
       if coalesce(array_length(details, 1), 0) > 0 then
         detail_text := left(array_to_string(details, ' · '), 200);
-        perform public.gm_log_history(ms, '수정', teacher, public.gm_dot_range(prevStart, prevEnd),
+        perform public.gm_log_history(ms, case when v_change_prod then '상품변경' else '수정' end,
+          teacher, public.gm_dot_range(prevStart, prevEnd),
           public.gm_dot_range(ms.start_date, ms.end_date), amount, memo, detail_text);
       end if;
     end if;
@@ -3006,6 +3087,12 @@ begin
     end if;
     plan := public.gm_hhmm(it->>'plan');
     visit := public.gm_hhmm(it->>'visit');
+    if public.gm_trim(coalesce(it->>'plan','')) <> '' and plan = '' then
+      return public.gm_fail('예약시간을 24시간 형식(HH:MM)으로 정확히 입력해 주세요. (' || coalesce(it->>'plan','') || ')');
+    end if;
+    if public.gm_trim(coalesce(it->>'visit','')) <> '' and visit = '' then
+      return public.gm_fail('방문시간을 24시간 형식(HH:MM)으로 정확히 입력해 주세요. (' || coalesce(it->>'visit','') || ')');
+    end if;
     teacher := left(public.gm_trim(coalesce(it->>'teacher','')), 40);
     if teacher = '' and v_has_m then teacher := coalesce(m.teacher,''); end if;
     memo := left(public.gm_trim(coalesce(it->>'memo','')), 200);
