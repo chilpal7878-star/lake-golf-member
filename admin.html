@@ -1191,6 +1191,7 @@ var dataAppliedSeq = 0;
 var silentLastJson = '';
 var silentInFlight = false;
 var modalDirty = false;
+var detailRenderedMemberId = '';
 function loadAll(cb) {
 setBusy(true);
 var seq = ++dataLoadSeq;
@@ -1304,7 +1305,7 @@ if (el) el.scrollTop = snap[id];
 function renderDetailPreserveTeacherSel() {
 var sel = document.getElementById('mTeacherSel');
 var pending = null;
-if (sel) {
+if (sel && detailRenderedMemberId === state.memberId) {
 var m0 = findMember(state.memberId);
 var saved = m0 ? String(m0.teacher || '') : '';
 if (String(sel.value) !== saved) pending = sel.value;
@@ -2331,7 +2332,8 @@ if (!state.data) return;
 var m = findMember(state.memberId);
 var card = document.getElementById('detailCard');
 if (!card) return;
-if (!m) { card.innerHTML = '<div class="emptybox">회원을 선택해 주세요.</div>'; return; }
+if (!m) { detailRenderedMemberId = ''; card.innerHTML = '<div class="emptybox">회원을 선택해 주세요.</div>'; return; }
+detailRenderedMemberId = m.id;
 var html = '<div class="detailgrid">' + memberCardHtml(m) + calendarCardHtml(m) + '</div>' +
 '<div class="card histcard"><div class="histtabs">' + histTabsHtml() + '</div>' +
 '<div class="histbar" id="histSummary">' + histSummary(m) + '</div>' +
