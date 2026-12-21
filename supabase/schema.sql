@@ -3011,13 +3011,36 @@ begin
     'restored', restored, 'membershipId', coalesce(t.membership_id,''));
 end $$;
 
+-- ── 자동 연동(v10.21): 오늘 수강권 출석 시 오늘의 레슨예약 행에도 실제 방문시간 기록 ──────────
+--  · gm_kiosk_checkin(기간제 수강권 출석) · gm_add_admin_attendance 에서 호출합니다.
+--  · 회원의 오늘(date) '레슨예약' 행 중 방문시간이 아직 비어 있는(at 길이 < 16) 행을
+--    실제 출석 시각으로 채우고 처리결과를 '레슨'(출석완료)으로 바꿉니다.
+create or replace function public.gm_stamp_today_lessons(p_member_id text, p_date text, p_hhmm text)
+returns int
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare hh text; n int := 0;
+begin
+  if coalesce(p_member_id,'') = '' or coalesce(p_date,'') = '' then return 0; end if;
+  hh := public.gm_hhmm(p_hhmm);
+  if hh = '' then return 0; end if;
+  update public.gm_attendance
+     set at = p_date || ' ' || hh,
+         result = '레슨'
+   where member_id = p_member_id
+     and date = p_date
+     and result = '레슨예약'
+     and length(coalesce(at,'')) < 16;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
 -- ── 관리자: 관리자 출석 추가 (Code.gs addAdminAttendance) ────────────────────
 create or replace function public.gm_add_admin_attendance(p_pin text, p_member_id text, p_membership_id text, p_date text, p_time text)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare v_today text := public.gm_today_s(); d text; m public.gm_members%rowtype; ms public.gm_memberships%rowtype;
         t text; hh int; mi int; hhmm text := '10:00'; remain int; note text := ''; memo_text text := '';
-        locker_text text; v_lockers int[];
+        locker_text text; v_lockers int[]; v_stamped int := 0;
 begin
   if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
   perform public.gm_lock();
@@ -3045,9 +3068,14 @@ begin
   insert into public.gm_attendance(at, date, member_id, member_name, membership_id, membership_name, result, remain, locker, exit_at, memo)
   values (d || ' ' || hhmm, d, m.id, coalesce(m.name,''), ms.id, coalesce(ms.name,''), '관리자출석', remain,
           locker_text, '', memo_text);
+  -- v10.21: 오늘 출석을 넣으면 오늘의 레슨예약 행에도 실제 출석 시각을 자동 기록(출석 처리)
+  if d = v_today then
+    v_stamped := public.gm_stamp_today_lessons(m.id, d, hhmm);
+  end if;
   return jsonb_build_object('ok', true,
-    'message', coalesce(m.name,'') || ' ' || d || ' ' || hhmm || ' 출석을 추가했습니다.' || note,
-    'date', d, 'remain', remain);
+    'message', coalesce(m.name,'') || ' ' || d || ' ' || hhmm || ' 출석을 추가했습니다.' || note ||
+      case when v_stamped > 0 then ' 오늘 레슨 예약 ' || v_stamped || '건도 출석 처리했습니다.' else '' end,
+    'date', d, 'remain', remain, 'lessonStamped', v_stamped);
 end $$;
 
 -- ── 관리자: 레슨 회차 원장 저장 (Code.gs saveLessonRows) ─────────────────────
@@ -3063,7 +3091,7 @@ declare
   added int := 0; updated int := 0; removed int := 0; skipped int := 0; over int := 0;
   ms_changed boolean := false;
   v_date text; plan text; visit text; teacher text; memo text; row_no bigint; prev public.gm_attendance%rowtype;
-  v_has_prev boolean; prev_time text; at text; at_time text; v_res text;
+  v_has_prev boolean; at text; at_time text; v_res text;
   to_delete_ids bigint[] := '{}'; del public.gm_attendance%rowtype; v_prod jsonb; v_parts text[] := '{}'; msg text;
   v_remain_out int;
 begin
@@ -3109,10 +3137,11 @@ begin
       if v_has_prev then to_delete_ids := to_delete_ids || prev.id; continue; end if;
       skipped := skipped + 1; continue;
     end if;
-    prev_time := case when v_has_prev and length(coalesce(prev.at,'')) >= 16 then substr(prev.at, 12, 5) else '' end;
-    at := coalesce(nullif(visit,''), nullif(prev_time,''), nullif(plan,''), '10:00');
+    -- v10.21: 방문시간(visit)이 비어 있으면 예약시간(plan)·10:00 으로 채우지 않고 날짜만 저장합니다.
+    --   방문시간은 관리자가 직접 넣거나 회원이 실제 출석(키오스크·관리자 출석)했을 때 자동으로 채워집니다.
+    at := coalesce(nullif(visit,''), '');
+    at_time := case when at <> '' then v_date || ' ' || at else v_date end;
     if v_has_prev then
-      at_time := v_date || ' ' || at;
       if coalesce(prev.date,'') = v_date and coalesce(prev.at,'') = at_time and coalesce(prev.teacher,'') = teacher
          and coalesce(prev.reserved_time,'') = plan and coalesce(prev.memo,'') = memo then
         skipped := skipped + 1; continue;
@@ -3125,7 +3154,7 @@ begin
       if remain > 0 then remain := remain - 1; ms_changed := true; else over := over + 1; end if;
     end if;
     insert into public.gm_attendance(at, date, member_id, member_name, membership_id, membership_name, result, remain, locker, exit_at, teacher, reserved_time, memo)
-    values (v_date || ' ' || at, v_date, ms.member_id,
+    values (at_time, v_date, ms.member_id,
             case when v_has_m then coalesce(m.name,'') else coalesce(ms.member_id,'') end,
             p_id, coalesce(ms.name,''), '레슨예약', case when session_based then remain else 0 end,
             locker_text, '', teacher, plan, memo);
@@ -3558,7 +3587,7 @@ declare
   v_win_start text; v_win_end text; v_win_kind text; v_daily int;
   v_note text := ''; v_info jsonb; v_rsv public.gm_attendance%rowtype; v_rsv_found boolean := false;
   v_best_gap int; v_gap int; v_plan_min int; v_plan text;
-  v_p jsonb; v_empty jsonb := '{}'::jsonb;
+  v_p jsonb; v_empty jsonb := '{}'::jsonb; v_stamped int := 0;
 begin
   select * into m from public.gm_members where id = p_member_id;
   if not found then
@@ -3648,8 +3677,11 @@ begin
         '오늘 입실 횟수를 모두 사용했습니다. (' || v_cnt || '/' || v_daily || '회)', v_lesson);
     end if;
     perform public.gm_kiosk_write_attendance(m.id, m.name, v_view->>'id', v_view->>'name', '재입실', v_remain, v_locker_text);
+    -- v10.21: 오늘 수강권 출석 → 오늘의 레슨예약 행에도 실제 방문시간 기록(출석 처리)
+    v_stamped := public.gm_stamp_today_lessons(m.id, v_today, v_time);
+    if v_stamped > 0 then v_lesson := public.gm_kiosk_lesson_info(p_member_id, v_today); end if;
     return public.gm_kiosk_payload(v_view, m, v_locker_text, v_lockers, true, '재입실',
-      coalesce(m.name,'') || '님 재입실 확인', v_lesson) || jsonb_build_object('alreadyCheckedIn', true);
+      coalesce(m.name,'') || '님 재입실 확인', v_lesson) || jsonb_build_object('alreadyCheckedIn', true, 'lessonStamped', v_stamped);
   end if;
 
   -- v10.19: 연기 중이면 출석으로 자동 해제
@@ -3684,6 +3716,8 @@ begin
       result = '레슨',
       locker = case when v_locker_text <> '' then v_locker_text else locker end
     where id = v_rsv.id returning * into v_rsv;
+    -- v10.21: 출석 처리 뒤의 오늘 레슨 현황(출석완료)을 팝업에 반영
+    v_lesson := public.gm_kiosk_lesson_info(p_member_id, v_today);
     v_p := public.gm_kiosk_payload(v_view, m, v_locker_text, v_lockers, true, '레슨',
       coalesce(m.name,'') || '님 개인레슨 출석 완료 (잔여 ' || public.gm_fmt_num(v_remain) || '회)' ||
       case when v_note <> '' then ' · ' || v_note else '' end, v_lesson)
@@ -3695,9 +3729,13 @@ begin
   end if;
 
   perform public.gm_kiosk_write_attendance(m.id, m.name, v_view->>'id', v_view->>'name', '정상', v_remain, v_locker_text);
+  -- v10.21: 오늘 수강권 출석 → 오늘의 레슨예약 행에도 실제 방문시간 기록(출석 처리)
+  v_stamped := public.gm_stamp_today_lessons(m.id, v_today, v_time);
+  if v_stamped > 0 then v_lesson := public.gm_kiosk_lesson_info(p_member_id, v_today); end if;
   return public.gm_kiosk_payload(v_view, m, v_locker_text, v_lockers, true, '정상',
-    coalesce(m.name,'') || '님 출석 완료' || case when v_note <> '' then ' · ' || v_note else '' end, v_lesson)
-    || jsonb_build_object('note', v_note, 'alreadyCheckedIn', false);
+    coalesce(m.name,'') || '님 출석 완료' || case when v_note <> '' then ' · ' || v_note else '' end ||
+    case when v_stamped > 0 then ' · 오늘 레슨 ' || v_stamped || '건도 출석완료' else '' end, v_lesson)
+    || jsonb_build_object('note', v_note, 'alreadyCheckedIn', false, 'lessonStamped', v_stamped);
 end $$;
 
 -- ── 관리자 화면: 출석(퇴실) 처리는 키오스크와 같은 함수 사용 (Code.gs checkoutVisitor) ──
@@ -3831,6 +3869,7 @@ revoke all on function public.gm_set_setting(text, text, text) from public, anon
 revoke all on function public.gm_settings_json() from public, anon, authenticated;
 revoke all on function public.gm_settle_unpaid(text, text, text) from public, anon, authenticated;
 revoke all on function public.gm_split_parent_name(text) from public, anon, authenticated;
+revoke all on function public.gm_stamp_today_lessons(text, text, text) from public, anon, authenticated;
 revoke all on function public.gm_sync_deduct_count(text) from public, anon, authenticated;
 revoke all on function public.gm_teachers() from public, anon, authenticated;
 revoke all on function public.gm_time_s() from public, anon, authenticated;

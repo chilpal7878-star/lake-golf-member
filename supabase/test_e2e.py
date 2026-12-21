@@ -407,6 +407,8 @@ r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
 ok('saveLessonRows 새 회차 1건 → 잔여 21', r.get('ok') is True and r.get('added') == 1 and r.get('remain') == 21 and r['membership']['remain'] == 21, r)
 nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
 ok('num_history 에 회차 1건(레슨예약 · 카운트 · 1번)', len(nh['sessions']) == 1 and nh['sessions'][0]['result'] == '레슨예약' and nh['sessions'][0]['counts'] is True and nh['sessions'][0]['no'] == 1 and nh['attended'] == 1 and nh['remain'] == 21 and nh['mismatch'] is False, nh['sessions'])
+s0 = nh['sessions'][0]
+ok('v10.21: 예약시간만 넣고 방문시간 공백 → 방문시간 자동입력 없음(--:--) · at=날짜만', s0['plan'] == '14:00' and s0['inTime'] == '' and s0['at'] == TODAY, s0)
 ATT1 = nh['sessions'][0]['row']
 # 같은 값으로 다시 저장 → 바뀐 내용 없음
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
@@ -435,6 +437,9 @@ ok('24시간 범위 밖(2460) 방문시간 거부', bad.get('ok') is False and '
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
     {'row': str(ATT1), 'date': TODAY, 'plan': '14:00', 'visit': '', 'memo': 'OT'}]})
 ok('ATT1 원래 값(14:00 · 방문 없음)으로 복원', r.get('ok') is True and r.get('updated') == 1 and r.get('remain') == 21, r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
+s0 = next(x for x in nh['sessions'] if x['row'] == ATT1)
+ok('v10.21: 방문시간을 비워 저장하면 다시 빈칸(at=날짜만)', s0['plan'] == '14:00' and s0['inTime'] == '' and s0['at'] == TODAY, s0)
 # 수정 (예약시간 변경)
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
     {'row': str(ATT1), 'date': TODAY, 'plan': '15:00', 'visit': '', 'memo': 'OT'}]})
@@ -452,6 +457,10 @@ ok('날짜 지워 저장 → 회차 삭제 + 잔여 복구(21)', r.get('ok') is 
 # 다른 수강권 기록은 수정 불가 (본 수강권에 임시 출석을 하나 넣어 확인)
 r = rpc('gm_add_admin_attendance', {'p_pin': PIN, 'p_member_id': TM, 'p_membership_id': MS_MAIN, 'p_date': TODAY, 'p_time': '0800'})
 ok('본 수강권 임시 출석 ok', r.get('ok') is True, r)
+ok('v10.21: 오늘 종일권 관리자 출석 → 오늘 레슨예약 자동 출석(lessonStamped=1)', r.get('lessonStamped') == 1 and '레슨 예약 1건도 출석' in (r.get('message') or ''), r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
+s0 = next(x for x in nh['sessions'] if x['row'] == ATT1)
+ok('v10.21: 자동 출석된 레슨 행 = 결과 레슨 · 방문시간 08:00 · at=TODAY 08:00', s0['result'] == '레슨' and s0['inTime'] == '08:00' and s0['at'] == TODAY + ' 08:00' and s0['plan'] == '15:00', s0)
 day_main = rpc('gm_day_attendance', {'p_pin': PIN, 'p_member_id': TM, 'p_date': TODAY})
 OTHER_ATT = next(x['row'] for x in day_main['rows'] if x['membershipId'] == MS_MAIN)
 r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_LESSON, 'p_rows': [
@@ -472,14 +481,16 @@ ok('정리 사유 없으면 거부', bad.get('ok') is False and '사유' in bad.
 r = rpc('gm_add_admin_attendance', {'p_pin': PIN, 'p_member_id': TM, 'p_membership_id': MS_LESSON, 'p_date': TODAY, 'p_time': '0930'})
 ok('addAdminAttendance 레슨권 → 미차감 안내', r.get('ok') is True and '차감하지 않습니다' in r.get('message', '') and r.get('remain') == 20, r)
 day = rpc('gm_day_attendance', {'p_pin': PIN, 'p_member_id': TM, 'p_date': TODAY})
-ok('dayAttendance 오늘 2건(레슨예약+관리자출석)', day.get('ok') and len(day['rows']) == 2 and sorted(x['result'] for x in day['rows']) == ['관리자출석', '레슨예약'], day.get('rows'))
+ok('dayAttendance 오늘 2건(자동출석 레슨 + 관리자출석)', day.get('ok') and len(day['rows']) == 2 and sorted(x['result'] for x in day['rows']) == ['관리자출석', '레슨'], day.get('rows'))
+att_row = next(x for x in day['rows'] if x['row'] == ATT1)
+ok('ATT1 자동출석 확인: 결과 레슨 · 방문 08:00', att_row['result'] == '레슨' and att_row['at'] == TODAY + ' 08:00', att_row)
 adm_row = next(x['row'] for x in day['rows'] if x['result'] == '관리자출석')
 ok('관리자출석 메모 [미차감]', next(x for x in day['rows'] if x['result'] == '관리자출석')['memo'] == '[미차감]')
 # 출석 삭제: PIN 확인 + 레슨예약 행이면 잔여 복구
 bad = rpc('gm_delete_attendance', {'p_pin': '0000', 'p_row': str(ATT1)})
 ok('출석 삭제 잘못된 PIN 거부', bad.get('ok') is False, bad)
 r = rpc('gm_delete_attendance', {'p_pin': PIN, 'p_row': str(ATT1)})
-ok('레슨예약 출석 삭제 → 잔여 +1 복구(21)', r.get('ok') is True and r.get('restored') is True and '돌려놓았습니다' in r.get('message', ''), r)
+ok('레슨(자동출석) 행 삭제 → 잔여 +1 복구(21)', r.get('ok') is True and r.get('restored') is True and '돌려놓았습니다' in r.get('message', ''), r)
 nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
 ok('삭제 후 잔여 21 · 회차 1(관리자출석은 회차로 셈)', nh['remain'] == 21 and nh['attended'] == 1, (nh['remain'], nh['attended']))
 r = rpc('gm_delete_attendance', {'p_pin': PIN, 'p_row': str(adm_row)})
@@ -589,6 +600,7 @@ ok('kiosk_checkin 레슨권 → 레슨 출석 완료', ck.get('ok') is True and 
 ok('레슨 남은횟수/오늘 레슨 예약 문구 포함', ck.get('lessonRemainText') == '20 / 22회' or ck.get('lessonRemainText') == '19 / 22회' or '/ 22회' in (ck.get('lessonRemainText') or ''), ck.get('lessonRemainText'))
 ok('lessonPasses · lessonBookings 응답', isinstance(ck.get('lessonPasses'), list) and len(ck['lessonPasses']) >= 1 and isinstance(ck.get('lessonBookings'), list), (ck.get('lessonPasses'), ck.get('lessonBookings')))
 ok('lesson.note 안내', '차감됩니다' in (ck.get('note') or ''), ck.get('note'))
+ok('v10.21: 레슨권 출석 완료 팝업에 오늘 레슨 예약 = 출석완료 반영', '출석완료' in (ck.get('lessonBookingText') or ''), ck.get('lessonBookingText'))
 nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_LESSON})
 att = next((x for x in nh['sessions'] if x['date'] == TODAY), None)
 ok('출석 기록이 레슨으로 바뀜(잔여 차감 없음)', att and att['result'] == '레슨' and nh['remain'] == 20 and nh['attended'] == 1, (att, nh['remain']))
@@ -606,6 +618,39 @@ if fix_item['windowOk']:
     ok('곧바로 재태그 → 쿨다운', ck4.get('ok') is False and ck4.get('result') == '쿨다운', ck4)
 else:
     ok('창 밖 일반 수강권 → 시간제한 + headline/windowText', ck3.get('ok') is False and ck3.get('result') == '시간제한' and ck3.get('headline') == '입장가능한 시간이 아닙니다.' and '~' in (ck3.get('windowText') or ''), ck3)
+
+# v10.21: 오늘 레슨이 있는 회원이 종일 이용권만 터치출석해도 레슨예약 행에 실제 방문시간이 기록되고 레슨 출석 처리된다
+regL = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '레슨자동회원', 'phone': '010-8888-6644', 'gender': '남', 'teacher': '최서인프로', 'group': '정기회원',
+    'items': [{'priceId': 'PR010'}], 'startDate': TODAY,
+    'paymentMethod': '카드', 'splitCombo': True, 'memo': '레슨자동'}})
+ok('레슨자동회원 등록 ok(종일 이용권+분리 레슨권)', regL.get('ok') is True and bool(regL.get('lessonMembershipId')), regL)
+TM_L = regL.get('memberId'); MS_L_MAIN = regL.get('membershipId'); MS_L_LESSON = regL.get('lessonMembershipId')
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_L_LESSON, 'p_rows': [
+    {'row': '', 'date': TODAY, 'plan': '14:00', 'visit': '', 'memo': '개인레슨'}]})
+ok('레슨자동회원 오늘 레슨예약(14:00 · 방문시간 빈칸) 추가', r.get('ok') is True and r.get('added') == 1, r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_L_LESSON})
+s0 = nh['sessions'][0]
+ok('v10.21: 방문시간 빈칸(--:--) · at=날짜만 (예약시간 14:00 자동복사 없음)', s0['plan'] == '14:00' and s0['inTime'] == '' and s0['at'] == TODAY and s0['result'] == '레슨예약', s0)
+lkL = rpc('gm_kiosk_lookup', {'p_suffix': '6644'})
+main_item = next(x for x in lkL['matches'][0]['memberships'] if x['id'] == MS_L_MAIN)
+ckL = rpc('gm_kiosk_checkin', {'p_member_id': TM_L, 'p_membership_id': MS_L_MAIN})
+if main_item['windowOk']:
+    ok('종일 이용권 터치출석 → 정상', ckL.get('ok') is True and ckL.get('result') == '정상' and ckL.get('alreadyCheckedIn') is False, ckL)
+    ok('v10.21: 터치출석 1번으로 레슨까지 자동 출석(lessonStamped=1 · 안내문구)', ckL.get('lessonStamped') == 1 and '레슨 1건도 출석완료' in (ckL.get('message') or ''), (ckL.get('message'), ckL.get('lessonStamped')))
+    ok('v10.21: 팝업 오늘 레슨 예약 = 14:00 (최서인프로) · 출석완료', '14:00' in (ckL.get('lessonBookingText') or '') and '출석완료' in (ckL.get('lessonBookingText') or ''), ckL.get('lessonBookingText'))
+    nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_L_LESSON})
+    s0 = nh['sessions'][0]
+    hm = s0['inTime']
+    ok('v10.21: 레슨예약 행 자동 출석 — 결과 레슨 · 방문시간 = 실제 출석 시각(HH:MM) · at=TODAY HH:MM',
+       s0['result'] == '레슨' and bool(re.match(r'^\d{2}:\d{2}$', hm)) and s0['at'] == TODAY + ' ' + hm and hm == ckL.get('checkedAt', '')[11:16] and s0['plan'] == '14:00', (s0, ckL.get('checkedAt')))
+    ok('v10.21: 레슨 잔여 횟수 유지(자동 출석으로 추가 차감 없음)', nh['remain'] == 21 and nh['attended'] == 1 and nh['mismatch'] is False, nh)
+    ckL2 = rpc('gm_kiosk_checkin', {'p_member_id': TM_L, 'p_membership_id': MS_L_LESSON})
+    ok('레슨권도 오늘 출석 완료로 처리되어 다시 찍으면 쿨다운/제한', ckL2.get('ok') is False and ckL2.get('result') in ('쿨다운', '제한'), ckL2.get('result'))
+else:
+    ok('종일 이용권 시간 밖 → 시간제한(레슨예약 그대로)', ckL.get('ok') is False and ckL.get('result') == '시간제한', ckL)
+    nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_L_LESSON})
+    ok('시간제한이면 레슨예약 유지(방문시간 빈칸)', nh['sessions'][0]['result'] == '레슨예약' and nh['sessions'][0]['inTime'] == '', nh['sessions'][0])
 
 print('== 15. 회원 수정·환불·삭제 ==')
 r = rpc('gm_update_member', {'p_pin': PIN, 'p_id': TM, 'p_patch': {'name': '테스트회원수정', 'phone': '010-9999-7788', 'memo': '메모수정', 'address': '성남시', 'point': '500'}})
@@ -675,7 +720,7 @@ for n, det in FAILS:
 
 # ── 정리 (관리 토큰이 있을 때만): 테스트가 만든 회원·행 제거, 기준 시드는 유지 ──────
 if TOKEN and not DRY:
-    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD')) if x]
+    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L')) if x]
     stmts = []
     if members:
         inlist = ",".join("'%s'" % x for x in members)

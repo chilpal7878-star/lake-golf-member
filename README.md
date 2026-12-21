@@ -45,6 +45,7 @@
 - 락커: `gm_assign_locker` · `gm_change_locker` · `gm_release_locker`
 - 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
   - `gm_save_lesson_rows` 의 예약시간(`plan`)·방문시간(`visit`)은 **24시간 `HH:MM`**(00:00~23:59)으로 저장합니다. `1930`·`9:30` 같은 입력도 `19:30`·`09:30` 으로 정규화하고, `25:61`·`2460` 처럼 범위를 벗어난 시간은 거부합니다.
+  - **v10.21**: 방문시간(`visit`)이 비어 있으면 예약시간(`plan`)을 복사하지 않고 `at` 을 날짜(`YYYY-MM-DD`)만으로 저장합니다 → 회차 창 `방문시간`은 `--:--`(빈칸)으로 표시됩니다. 회원이 실제로 출석(키오스크 `gm_kiosk_checkin` · 관리자 `gm_add_admin_attendance`, 오늘)하면 오늘의 `레슨예약` 행 중 방문시간이 비어 있는 행(`length(at) < 16`)에 실제 출석 시각을 자동으로 기록하고 처리결과를 `레슨`(출석완료)으로 바꿉니다(`gm_stamp_today_lessons`). 종일/주간 이용권만 출석해도 오늘 레슨이 함께 출석 처리되고, 키오스크 팝업 `오늘 레슨 예약` 도 `14:00 (최서인프로) · 출석완료` 로 표시됩니다.
 - 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
