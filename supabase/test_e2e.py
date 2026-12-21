@@ -591,6 +591,34 @@ ok('관리자출석([미차감]) 삭제는 복구 없음', r.get('ok') is True a
 bad = rpc('gm_delete_attendance', {'p_pin': PIN, 'p_row': '999999'})
 ok('없는 출석 삭제 거부', bad.get('ok') is False, bad)
 
+print('== 10b. 만료 수강권 레슨 예약 차단 (v10.27) ==')
+r = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '만료레슨회원', 'phone': '010-1212-3434', 'gender': '남', 'teacher': '이원프로', 'group': '정기회원',
+    'items': [{'priceId': 'PR001'}], 'startDate': TODAY, 'paymentMethod': '카드', 'splitCombo': False, 'memo': '만료레슨테스트'}})
+ok('만료레슨회원 등록(레슨권 1개월 5회)', r.get('ok') is True, r)
+TM_EXP = r.get('memberId'); MS_EXP = r.get('membershipId')
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_EXP, 'p_rows': [
+    {'row': '', 'date': ds(-12), 'plan': '14:00', 'visit': '14:00', 'memo': '레슨1'},
+    {'row': '', 'date': ds(-11), 'plan': '15:00', 'visit': '15:00', 'memo': '레슨2'}]})
+ok('만료 전 회차 2건 등록 → 잔여 3회', r.get('ok') is True and r.get('added') == 2 and r.get('remain') == 3, r)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_EXP})
+EXP_ROWS = [x['row'] for x in nh['sessions']]
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+sale_exp = next(x for x in d['sales_all_top'] if x['member_id'] == TM_EXP and x['kind'] == '신규')
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_exp['id']), 'p_patch': {'startDate': ds(-60), 'endDate': ds(-31)}})
+ok('수강권 기간을 지난 날짜로 변경(만료 · 잔여 3회 유지)', r.get('ok') is True and r['membership']['status'] == '만료' and r['membership']['remain'] == 3, r.get('membership'))
+bad = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_EXP, 'p_rows': [
+    {'row': '', 'date': TODAY, 'plan': '10:00', 'visit': '', 'memo': '새예약'}]})
+ok('만료 수강권(잔여 3회) 새 레슨 예약 거부', bad.get('ok') is False and '종료된 수강권은 예약할 수 없습니다' in (bad.get('message') or ''), bad)
+nh = rpc('gm_num_history', {'p_pin': PIN, 'p_id': MS_EXP})
+ok('거부 후 회차·잔여 그대로(2건 · 잔여 3회 · 상태 만료)', len(nh['sessions']) == 2 and nh['remain'] == 3 and nh['membership']['status'] == '만료', (len(nh['sessions']), nh['remain'], nh['membership']['status']))
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_EXP, 'p_rows': [
+    {'row': str(EXP_ROWS[0]), 'date': '', 'plan': '', 'visit': '', 'memo': ''}]})
+ok('만료 수강권이라도 기존 회차 삭제는 허용 → 잔여 4회', r.get('ok') is True and r.get('removed') == 1 and r.get('remain') == 4, r)
+r = rpc('gm_save_lesson_rows', {'p_pin': PIN, 'p_id': MS_EXP, 'p_rows': [
+    {'row': str(EXP_ROWS[1]), 'date': ds(-11), 'plan': '16:00', 'visit': '15:00', 'memo': '레슨2 수정'}]})
+ok('만료 수강권 기존 회차 수정은 허용(updated 1)', r.get('ok') is True and r.get('updated') == 1, r)
+
 print('== 11. 결제 취소(PIN 확인) ==')
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 sale_lk2 = next(x for x in d['sales_all_top'] if x['member_id'] == TM and x['kind'] == '락커' and x['memo'] == '락커 메모 수정')
@@ -865,7 +893,7 @@ for n, det in FAILS:
 # ── 정리 (관리 토큰이 있을 때만): 테스트가 만든 회원·행 제거, 기준 시드는 유지 ──────
 if TOKEN and not DRY:
     members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L'), globals().get('TM_DEF'),
-                            globals().get('TMN1'), globals().get('TMN2'), globals().get('TMN3')) if x]
+                            globals().get('TMN1'), globals().get('TMN2'), globals().get('TMN3'), globals().get('TM_EXP')) if x]
     stmts = []
     if members:
         inlist = ",".join("'%s'" % x for x in members)

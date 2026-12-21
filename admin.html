@@ -320,7 +320,13 @@ a{color:var(--blue);text-decoration:none}
 .pcell .puse{color:#2563eb;font-weight:700;font-size:13px}
 .pcell .puse-btn{cursor:pointer;text-decoration:underline;text-underline-offset:2px;border:0;background:none;padding:0;font:inherit;font-weight:700;color:#2563eb;text-align:left}
 .pcell .puse-btn:hover{color:#1e40af;background:#eff6ff}
-.dt td .pname-exp{color:#dc2626;text-decoration:line-through}
+.dt td .pname-exp,.pname-exp{color:#dc2626;text-decoration:line-through}
+.exp-strike{color:#b91c1c;text-decoration:line-through}
+.chip .exp-strike .cmuted,.chip .exp-strike .cfl{color:#b91c1c}
+.dt.hist tr.exp td{color:#b91c1c}
+.dt td.expst{color:#b91c1c;font-weight:800}
+.numgrid tr.numlock td{background:#fffdfd}
+.numgrid td.numlock-msg{text-align:center;color:#b91c1c;font-weight:800;font-size:14.5px;letter-spacing:-.2px;padding:8px 6px;border-left:1px solid #f1d4d4;border-right:1px solid #f1d4d4}
 .holdcnt{display:inline-block;margin-left:2px;font-size:12.5px;font-weight:800;color:#5b21b6;white-space:nowrap}
 .tagwrap{display:flex;align-items:center;gap:3px;white-space:nowrap}
 .dt.hist{table-layout:fixed;width:100%}
@@ -1788,7 +1794,7 @@ html += '<button class="mslrow' + (m.id === state.memberId ? ' on' : '') + '" on
 '<span class="avatar">' + esc(initialOf(m.name)) + '</span>' +
 '<span class="rmain"><b>' + esc(m.name) + '<span class="mno">(' + esc(m.no) + ')</span> ' +
 (m.gender === '여' ? '♀' : '♂') + ' ' + msBadge(ms) + '</b>' +
-'<small><b>' + esc(ms.name) + '</b> · ' + esc(dotDate(ms.start)) + ' ~ ' + esc(dotDate(ms.end)) + esc(left) + '</small></span></button>';
+'<small><b' + (msExpired(ms) ? ' class="pname-exp"' : '') + '>' + esc(ms.name) + '</b> · ' + esc(dotDate(ms.start)) + ' ~ ' + esc(dotDate(ms.end)) + esc(left) + '</small></span></button>';
 }
 setHtml('memberList', html);
 var empty = document.getElementById('memberEmpty');
@@ -1850,7 +1856,8 @@ if (ms.daysLeft < 0) return dotDate(ms.start) + ' ~ ' + dotDate(ms.end) + ' (만
 return dotDate(ms.start) + ' ~ ' + dotDate(ms.end) + ' (D-' + ms.daysLeft + ')';
 }
 function membershipRowHtml(ms) {
-var dim = (ms.status === '환불' || ms.status === '만료' || ms.status === '양도') ? ' dim' : '';
+var expired = msExpired(ms);
+var dim = (ms.status === '환불' || ms.status === '양도') ? ' dim' : '';
 var acts = '';
 if (ms.status !== '환불' && ms.status !== '양도') {
 if (ms.sessionBased) acts += '<button class="dkbtn num" onclick="openNumHistory(\'' + esc(ms.id) + '\')">횟수권 내역 »</button>';
@@ -1867,7 +1874,7 @@ if (ms.daysLeft !== null) days = (ms.daysLeft < 0) ? '(만료)' : '(' + ms.daysL
 var left = ms.sessionBased ? '<span class="msleft">' + esc(memberPeriodText(ms)) + '</span>' : '';
 var hold = holdRowHtml(ms);
 return '<div class="msrow' + dim + '">' +
-'<span class="msname">' + esc(ms.name) + '</span>' + msBadge(ms) +
+'<span class="msname' + (expired ? ' exp-strike' : '') + '">' + esc(ms.name) + '</span>' + msBadge(ms) +
 '<span class="msdate">' + esc(dotDate(ms.start)) + ' ~ ' + esc(dotDate(ms.end)) + '</span>' +
 '<span class="msdays">' + esc(days) + '</span>' + left + hold +
 (ms.window && ms.window !== '종일' ? '<span class="mswin' + (ms.windowKind ? ' kind ' + (ms.windowKind === '오전권' ? 'am' : 'full') : '') + '">' +
@@ -1972,8 +1979,8 @@ var chips = '';
 chips += (m.unpaid > 0) ? '<span class="chip bad">미납 ' + won(m.unpaid) + '</span>' : '<span class="chip ok">미납 없음</span>';
 for (var l = 0; l < lockers.length; l++) {
 var lexp = lockers[l].state === '만료';
-chips += '<span class="chip' + (lexp ? ' bad' : '') + '">락커 ' + lockers[l].no + '번' + lockerFloorTag(lockers[l].no, 'cfl') +
-'<span class="cmuted"> ' + esc(dotDate(lockers[l].end)) + '</span>' +
+chips += '<span class="chip' + (lexp ? ' bad' : '') + '"><span' + (lexp ? ' class="exp-strike"' : '') + '>락커 ' + lockers[l].no + '번' + lockerFloorTag(lockers[l].no, 'cfl') +
+'<span class="cmuted"> ' + esc(dotDate(lockers[l].end)) + '</span></span>' +
 (lexp ? ' <span class="expb">만료</span>' : '') + '</span>';
 }
 var pends = (m.pendingLockers || []);
@@ -2336,6 +2343,14 @@ var on = st.key === key;
 var icon = on ? (st.dir === 1 ? '▲' : '▼') : '⇅';
 return '<th class="hsort' + (on ? ' on' : '') + '"><button type="button" onclick="sortHistBy(\'' + key + '\')" title="' + label + ' 정렬">' + label + ' <span class="sic">' + icon + '</span></button></th>';
 }
+function msExpired(ms) {
+if (!ms || ms.status === '환불') return false;
+if (ms.status === '만료') return true;
+var today = parseDate(todayStr());
+if (!today) return false;
+var me = parseDate(ms.end);
+return !!me && me.getTime() < today.getTime();
+}
 function saleExpired(m, s) {
 if (!m || !s || s.canceled) return false;
 var today = parseDate(todayStr());
@@ -2352,10 +2367,7 @@ return ls[i].state === '만료';
 return false;
 }
 var ms = saleMembership(m, s);
-if (!ms || ms.status === '환불') return false;
-if (ms.status === '만료') return true;
-var me = parseDate(ms.end);
-return !!me && me.getTime() < today.getTime();
+return msExpired(ms);
 }
 function saleNameHtml(m, s) {
 return '<b' + (saleExpired(m, s) ? ' class="pname-exp"' : '') + '>' + esc(s.label) + '</b>';
@@ -2466,7 +2478,8 @@ if (state.detailTab === '수강내역') {
 var h2 = '<table class="dt hist h5"><colgroup><col class="c-name"><col class="c-period"><col class="c-count"><col class="c-amt"><col class="c-state"></colgroup><thead><tr><th>수강명</th><th>기간</th><th>횟수</th><th class="right">금액</th><th>상태</th></tr></thead><tbody>';
 for (i = 0; i < m.memberships.length; i++) {
 var ms2 = m.memberships[i];
-h2 += '<tr class="histrow"><td>' + esc(ms2.name) + '</td><td>' + esc(ms2.start) + ' ~ ' + esc(ms2.end) + holdRowHtml(ms2) + '</td><td>' +
+var ms2exp = msExpired(ms2);
+h2 += '<tr class="histrow' + (ms2exp ? ' exp' : '') + '"><td>' + (ms2exp ? '<b class="pname-exp">' + esc(ms2.name) + '</b>' : esc(ms2.name)) + '</td><td>' + esc(ms2.start) + ' ~ ' + esc(ms2.end) + holdRowHtml(ms2) + '</td><td>' +
 (ms2.sessionBased ? esc(ms2.remain + '/' + ms2.total + '회') : '-') + '</td><td class="num">' + won(ms2.paid) + '</td><td>' + msBadge(ms2) + '</td></tr>';
 }
 if (!m.memberships.length) h2 += '<tr><td colspan="5" class="empty">수강 내역이 없습니다.</td></tr>';
@@ -2489,7 +2502,8 @@ var ls2 = lockersOfMember(m);
 var h4 = '<table class="dt hist h4"><colgroup><col class="c-locker"><col class="c-start"><col class="c-end"><col class="c-state"></colgroup><thead><tr><th>락커</th><th>시작</th><th>종료</th><th>상태</th></tr></thead><tbody>';
 for (i = 0; i < ls2.length; i++) {
 var le2 = ls2[i].state === '만료';
-h4 += '<tr class="histrow' + (le2 ? ' exp' : '') + '"><td>' + ls2[i].no + '번 (' + esc(ls2[i].group) + ' ' + esc(ls2[i].floor) + ')</td><td>' + esc(ls2[i].start) + '</td><td>' + esc(ls2[i].end) + '</td><td' + (le2 ? ' class="expst"' : '') + '>' + esc(ls2[i].state) + '</td></tr>';
+var lk2name = ls2[i].no + '번 (' + ls2[i].group + ' ' + ls2[i].floor + ')';
+h4 += '<tr class="histrow' + (le2 ? ' exp' : '') + '"><td>' + (le2 ? '<b class="pname-exp">' + esc(lk2name) + '</b>' : esc(lk2name)) + '</td><td>' + esc(ls2[i].start) + '</td><td>' + esc(ls2[i].end) + '</td><td' + (le2 ? ' class="expst"' : '') + '>' + esc(ls2[i].state) + '</td></tr>';
 }
 if (!ls2.length) h4 += '<tr><td colspan="4" class="empty">락커 내역이 없습니다.</td></tr>';
 return h4 + '</tbody></table>';
@@ -3105,6 +3119,9 @@ return x < y ? -1 : 1;
 var gridN = Math.max(Number(res.total) || 0, asc.length);
 if (gridN < 1) gridN = asc.length;
 state.form.gridN = gridN;
+var msEndDate = parseDate(ms.end), msToday = parseDate(todayStr());
+var expLock = (ms.status === '만료' || ms.status === '환불' || !!(msEndDate && msToday && msEndDate.getTime() < msToday.getTime()));
+state.form.expLock = expLock;
 if (!gridN) {
 h += '<div class="daylist"><div class="empty">아직 출석 기록이 없습니다.</div></div>';
 } else {
@@ -3113,6 +3130,11 @@ h += '<div class="dsales numgridwrap"><table class="numgrid"><thead><tr>' +
 '</tr></thead><tbody>';
 for (var i = 0; i < gridN; i++) {
 var s = asc[i] || null;
+if (expLock && !s) {
+h += '<tr class="numlock"><td class="no">' + (i + 1) + '</td><td></td><td></td>' +
+'<td colspan="3" class="numlock-msg">종료된 수강권 예약 불가</td><td class="act"></td></tr>';
+continue;
+}
 var teacher = (s && s.teacher) ? s.teacher : defaultTeacher;
 var fromMember = !(s && s.teacher);
 h += '<tr>' +

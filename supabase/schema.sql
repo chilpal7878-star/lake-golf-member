@@ -3256,6 +3256,7 @@ declare
   v_has_prev boolean; at text; at_time text; v_res text;
   to_delete_ids bigint[] := '{}'; del public.gm_attendance%rowtype; v_prod jsonb; v_parts text[] := '{}'; msg text;
   v_remain_out int;
+  v_expired boolean; v_add_try int := 0;
 begin
   if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
   perform public.gm_lock();
@@ -3263,6 +3264,26 @@ begin
   if not found then return public.gm_fail('수강권을 찾을 수 없습니다.'); end if;
   if coalesce(ms.status,'') = '환불' then return public.gm_fail('환불된 수강권은 고칠 수 없습니다.'); end if;
   if jsonb_array_length(rows) = 0 then return public.gm_fail('저장할 회차가 없습니다.'); end if;
+  -- v10.27: 기간이 끝난(종료일 < 오늘) 수강권에는 새 레슨 예약(새 회차)을 넣을 수 없습니다.
+  --   기존 회차 수정·삭제는 그대로 허용합니다.
+  v_expired := (coalesce(ms.end_date,'') <> '' and public.gm_to_date(ms.end_date) is not null
+                and coalesce(public.gm_diff_days(v_today, ms.end_date), 0) < 0);
+  if v_expired then
+    for v_i in 0 .. jsonb_array_length(rows) - 1 loop
+      it := rows->v_i;
+      v_date := regexp_replace(coalesce(it->>'date',''), '[^0-9-]', '', 'g');
+      if v_date <> '' then
+        row_no := round(public.gm_num(coalesce(it->>'row','')))::bigint;
+        v_has_prev := false;
+        if row_no > 0 then
+          select * into prev from public.gm_attendance where id = row_no;
+          v_has_prev := found;
+        end if;
+        if not v_has_prev then v_add_try := v_add_try + 1; end if;
+      end if;
+    end loop;
+    if v_add_try > 0 then return public.gm_fail('종료된 수강권은 예약할 수 없습니다.'); end if;
+  end if;
   select * into m from public.gm_members where id = ms.member_id;
   v_has_m := found;
   session_based := coalesce(ms.count_based,'') = 'Y';
