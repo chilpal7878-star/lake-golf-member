@@ -6,7 +6,7 @@
 --    모든 테이블·함수는 gm_ 접두사를 쓰고, 레슨 예약 테이블을 읽거나 쓰지 않습니다.
 --    (외래키 없음, 트리거 없음)
 --  · 테이블: gm_members · gm_memberships · gm_products · gm_prices · gm_lockers
---            gm_locker_assign · gm_attendance · gm_sales · gm_income_expense
+--            gm_locker_assign · gm_pending_lockers · gm_attendance · gm_sales · gm_income_expense
 --            gm_settings · gm_alerts · gm_extend_log · gm_history · gm_instructors
 --  · 모든 접근은 security definer RPC 로만. 테이블은 RLS 켜고 정책 없음(직접 접근 차단).
 --  · 기준: golf-gym-sample v10.19 (Code.gs · admin.html · checkin.html)
@@ -116,6 +116,23 @@ create table if not exists public.gm_locker_assign (
 );
 create index if not exists gm_locker_assign_locker_idx on public.gm_locker_assign (locker_no);
 create index if not exists gm_locker_assign_member_idx on public.gm_locker_assign (member_id);
+
+-- 락커 후지정 결제 (번호 미지정 결제 → 추후 빈 락커 번호를 0원으로 배정)
+create table if not exists public.gm_pending_lockers (
+  id text primary key,                          -- 후지정ID (PL001 …)
+  member_id text not null default '',
+  sale_id bigint not null default 0,            -- 연결된 매출(gm_sales.id)
+  floor text not null default '상단',           -- 결제 기준 층 (상단/하단)
+  months int not null default 1,
+  amount numeric not null default 0,            -- 결제된 금액
+  status text not null default '배정대기',      -- 배정대기 / 배정완료 / 취소
+  assigned_locker_no int not null default 0,    -- 배정된 실제 락커 번호
+  assigned_at text not null default '',
+  memo text not null default '',
+  created_at text not null default ''
+);
+create index if not exists gm_pending_lockers_member_idx on public.gm_pending_lockers (member_id);
+create index if not exists gm_pending_lockers_sale_idx on public.gm_pending_lockers (sale_id);
 
 -- 출석기록 (id = 기존 시트의 행 번호 역할)
 create table if not exists public.gm_attendance (
@@ -241,6 +258,7 @@ alter table public.gm_products       enable row level security;
 alter table public.gm_prices         enable row level security;
 alter table public.gm_lockers        enable row level security;
 alter table public.gm_locker_assign  enable row level security;
+alter table public.gm_pending_lockers enable row level security;
 alter table public.gm_attendance     enable row level security;
 alter table public.gm_sales          enable row level security;
 alter table public.gm_income_expense enable row level security;
@@ -258,6 +276,7 @@ revoke all on table public.gm_products       from anon, authenticated;
 revoke all on table public.gm_prices         from anon, authenticated;
 revoke all on table public.gm_lockers        from anon, authenticated;
 revoke all on table public.gm_locker_assign  from anon, authenticated;
+revoke all on table public.gm_pending_lockers from anon, authenticated;
 revoke all on table public.gm_attendance     from anon, authenticated;
 revoke all on table public.gm_sales          from anon, authenticated;
 revoke all on table public.gm_income_expense from anon, authenticated;
@@ -494,6 +513,10 @@ $$;
 create or replace function public.gm_next_la_id() returns text
 language sql security definer set search_path = public, pg_temp as $$
   select 'LA' || public.gm_pad_num(coalesce(max(case when id ~ '^LA[0-9]+$' then substring(id from 3)::bigint end),0) + 1, 3) from public.gm_locker_assign
+$$;
+create or replace function public.gm_next_pl_id() returns text
+language sql security definer set search_path = public, pg_temp as $$
+  select 'PL' || public.gm_pad_num(coalesce(max(case when id ~ '^PL[0-9]+$' then substring(id from 3)::bigint end),0) + 1, 3) from public.gm_pending_lockers
 $$;
 create or replace function public.gm_next_alert_id() returns text
 language sql security definer set search_path = public, pg_temp as $$
@@ -911,6 +934,7 @@ begin
     'prices', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_prices t), '[]'::jsonb),
     'lockers', coalesce((select jsonb_agg(to_jsonb(t) order by t.no) from public.gm_lockers t), '[]'::jsonb),
     'locker_assign', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_locker_assign t), '[]'::jsonb),
+    'pending_lockers', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_pending_lockers t), '[]'::jsonb),
     'attendance_top', coalesce((select jsonb_agg(to_jsonb(x)) from (
         select * from public.gm_attendance order by at desc, id asc limit 200) x), '[]'::jsonb),
     'lesson_rows', coalesce((select jsonb_agg(to_jsonb(x)) from (
@@ -947,6 +971,7 @@ begin
     'memberships', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_memberships t), '[]'::jsonb),
     'lockers', coalesce((select jsonb_agg(to_jsonb(t) order by t.no) from public.gm_lockers t), '[]'::jsonb),
     'locker_assign', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_locker_assign t), '[]'::jsonb),
+    'pending_lockers', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_pending_lockers t), '[]'::jsonb),
     'attendance', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_attendance t), '[]'::jsonb),
     'sales', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_sales t), '[]'::jsonb),
     'cashbook', coalesce((select jsonb_agg(to_jsonb(t) order by t.id) from public.gm_income_expense t), '[]'::jsonb),
@@ -1369,17 +1394,50 @@ begin
 end $$;
 
 -- ── 관리자: 락커 배정(+결제) (Code.gs assignLocker) ──────────────────────────
+--  · p_pending_id 를 주면 락커 후지정 결제 건을 사용해 추가결제 0원으로 번호만 배정합니다.
+drop function if exists public.gm_assign_locker(text, text, text, text, text, text, jsonb);
 create or replace function public.gm_assign_locker(
-  p_pin text, p_locker_no text, p_member_id text, p_months text, p_memo text default null, p_locker_pin text default null, p_pay jsonb default '{}'::jsonb
+  p_pin text, p_locker_no text, p_member_id text, p_months text, p_memo text default null, p_locker_pin text default null, p_pay jsonb default '{}'::jsonb, p_pending_id text default null
 ) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare info jsonb; plan jsonb; pay jsonb := coalesce(p_pay, '{}'::jsonb);
         amt numeric; disc numeric; unpaid numeric; card numeric; cash numeric; method text;
+        pend public.gm_pending_lockers%rowtype; v_use_pend boolean := false;
 begin
   if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
   perform public.gm_lock();
+  if coalesce(public.gm_trim(p_pending_id), '') <> '' then
+    select * into pend from public.gm_pending_lockers where id = public.gm_trim(p_pending_id);
+    if not found then return public.gm_fail('후지정 결제 건을 찾을 수 없습니다.'); end if;
+    if coalesce(pend.member_id, '') <> coalesce(p_member_id, '') then
+      return public.gm_fail('이 후지정 결제 건은 다른 회원의 것입니다.');
+    end if;
+    if coalesce(pend.status, '') <> '배정대기' then
+      return public.gm_fail(case when pend.status = '배정완료' then '이미 번호가 배정된 후지정 결제 건입니다.'
+                                 when pend.status = '취소' then '취소된 후지정 결제 건입니다.'
+                                 else '후지정 결제 건이 배정대기 상태가 아닙니다.' end);
+    end if;
+    p_months := coalesce(nullif(pend.months, 0), 1)::text;
+    v_use_pend := true;
+  end if;
   info := public.gm_assign_locker_row(p_locker_no, p_member_id, p_months, p_memo, p_locker_pin);
   if not coalesce((info->>'ok')::boolean, false) then return info; end if;
+  if v_use_pend then
+    update public.gm_pending_lockers
+       set status = '배정완료', assigned_locker_no = (info->>'no')::int, assigned_at = public.gm_now_s(),
+           memo = public.gm_append_line(pend.memo, '[번호배정] ' || public.gm_today_s() || ' ' || (info->>'no') || '번 락커')
+     where id = pend.id;
+    update public.gm_sales
+       set memo = case when coalesce(memo, '') = '' then '락커 후지정 → ' || (info->>'no') || '번 배정'
+                       else memo || ' → ' || (info->>'no') || '번 배정' end
+     where id = pend.sale_id;
+    perform public.gm_append_member_memo(p_member_id,
+      '[일반] ' || public.gm_today_s() || ' 락커 후지정 → ' || (info->>'no') || '번 락커 배정 (추가결제 0원, ' || (info->>'end') || '까지)');
+    return jsonb_build_object('ok', true,
+      'message', (info->>'no') || '번 락커를 ' || (info->>'name') || ' 회원에게 배정했습니다. (~' || (info->>'end') || ') · 후지정 결제 사용 (추가결제 0원)',
+      'lockerNo', (info->>'no')::int, 'end', info->>'end', 'amount', 0, 'method', '후지정',
+      'cardAmount', 0, 'cashAmount', 0, 'unpaid', 0, 'pendingId', pend.id, 'usedPending', true);
+  end if;
   plan := public.gm_pay_plan_for(array[(info->>'amount')::numeric], pay);
   if not coalesce((plan->>'ok')::boolean, false) then
     raise exception using errcode = 'P0001', message = '__ROLLBACK__';
@@ -1397,9 +1455,6 @@ begin
     'lockerNo', (info->>'no')::int, 'end', info->>'end', 'amount', amt, 'method', method,
     'cardAmount', card, 'cashAmount', cash, 'unpaid', unpaid);
 exception when sqlstate 'P0001' then
-  -- 결제 계획이 실패하면 배정도 되돌립니다 (withLock_ 안에서 payPlanFor_ 가 실패하면 return {}
-  -- 이지만, Code.gs 는 assignLockerRow_ 를 먼저 쓴 뒤 payPlanFor_ 실패 시 배정이 남습니다.
-  -- 실제로는 금액이 0원 이상이라 실패하지 않으므로 여기서는 plan 오류를 그대로 돌려줍니다.)
   return plan;
 end $$;
 
@@ -1561,6 +1616,9 @@ begin
     'joinDate', coalesce(p_m.join_date,''), 'point', coalesce(p_m.point,0),
     'memo', coalesce(p_m.memo,''), 'address', coalesce(p_m.address,''),
     'memberships', v_list, 'lockers', to_jsonb(v_lockers), 'status', v_status,
+    'pendingLockers', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'floor', p.floor, 'months', p.months,
+        'amount', p.amount, 'saleId', p.sale_id, 'created', p.created_at) order by p.id)
+      from public.gm_pending_lockers p where p.member_id = p_m.id and p.status = '배정대기'), '[]'::jsonb),
     'unpaid', v_unpaid, 'activeCount', v_active, 'daysLeft', v_days);
 end $$;
 
@@ -1649,8 +1707,10 @@ declare
   v_start text; v_no int; v_seen int[] := '{}'; v_mine_n int; v_locker jsonb;
   v_months int; v_payload jsonb := coalesce(p_payload, '{}'::jsonb);
   v_items jsonb := '[]'::jsonb; v_amt numeric; v_name text; v_combo int; v_i int;
+  v_no_s text; v_deferred boolean; v_floor text; v_rate numeric;
 begin
-  v_mine_n := coalesce(array_length(public.gm_member_locker_nos(p_member_id), 1), 0);
+  v_mine_n := coalesce(array_length(public.gm_member_locker_nos(p_member_id), 1), 0)
+              + (select count(*) from public.gm_pending_lockers where member_id = p_member_id and status = '배정대기');
   for v_i in 0 .. coalesce(jsonb_array_length(p_raw), 0) - 1 loop
     it := p_raw->v_i;
     v_type := case when it->>'type' = 'locker' then 'locker'
@@ -1674,6 +1734,23 @@ begin
         'name', public.gm_price_label(pd, pr), 'months', coalesce(nullif(pr.months, 0), 1),
         'prodId', pd.id, 'combo', v_combo));
     else
+      v_no_s := upper(public.gm_trim(coalesce(it->>'lockerNo', '')));
+      v_deferred := (it->>'deferred') in ('true','1','Y','y')
+                    or v_no_s in ('DEFERRED', '후지정', '0');
+      if v_deferred then
+        v_months := coalesce(nullif(round(public.gm_num(coalesce(it->>'months', '')))::int, 0), 1);
+        if v_months > 12 then v_months := 12; end if;
+        if v_mine_n >= 3 then return public.gm_fail('락커는 한 회원당 3칸까지입니다. (후지정 대기 포함)'); end if;
+        v_mine_n := v_mine_n + 1;
+        v_floor := case when it->>'floor' = '하단' then '하단' else '상단' end;
+        v_rate := public.gm_locker_rate(v_floor, public.gm_settings_json());
+        v_items := v_items || jsonb_build_array(jsonb_build_object(
+          'type', 'locker', 'lockerNo', 0, 'deferred', true, 'months', v_months,
+          'pin', '', 'memo', coalesce(it->>'memo', ''),
+          'amount', v_rate * v_months, 'rate', v_rate,
+          'floor', v_floor, 'group', '후지정',
+          'name', '락커 후지정 (' || v_months || '개월)'));
+      else
       v_no := round(public.gm_num(coalesce(it->>'lockerNo', '')))::int;
       if v_no = 0 then return public.gm_fail('락커 번호를 선택해 주세요.'); end if;
       if v_no = any(v_seen) then return public.gm_fail(v_no || '번 락커를 두 번 담았습니다.'); end if;
@@ -1692,6 +1769,7 @@ begin
         'amount', (v_locker->>'rate')::numeric * v_months, 'rate', (v_locker->>'rate')::numeric,
         'floor', v_locker->>'floor', 'group', v_locker->>'group',
         'name', '락커 ' || coalesce(v_locker->>'group', '') || ' ' || coalesce(v_locker->>'floor', '') || ' ' || v_months || '개월'));
+      end if;
     end if;
   end loop;
   return jsonb_build_object('ok', true, 'items', v_items);
@@ -1710,12 +1788,13 @@ declare
   v_pay_date text := v_payload->>'payDate';
   v_pay_teacher text := coalesce(v_payload->>'payTeacher', '');
   v_out jsonb := jsonb_build_object('ok', true, 'created', '[]'::jsonb, 'memberships', '[]'::jsonb,
-                                    'lessonMemberships', '[]'::jsonb, 'lockers', '[]'::jsonb, 'firstMsView', null);
+                                    'lessonMemberships', '[]'::jsonb, 'lockers', '[]'::jsonb, 'pendingLockers', '[]'::jsonb, 'firstMsView', null);
   v_i int; item jsonb; part jsonb; split jsonb; row jsonb; lrow jsonb; lprod public.gm_products%rowtype;
   v_split_n int; v_info jsonb; v_view jsonb; v_amt numeric; v_unpaid numeric; v_card numeric; v_cash numeric;
   v_created jsonb; v_members jsonb; v_lesson jsonb; v_lockers jsonb; v_first jsonb;
+  v_pending jsonb; v_pl_id text; v_sale_id bigint;
 begin
-  v_created := '[]'::jsonb; v_members := '[]'::jsonb; v_lesson := '[]'::jsonb; v_lockers := '[]'::jsonb; v_first := null;
+  v_created := '[]'::jsonb; v_members := '[]'::jsonb; v_lesson := '[]'::jsonb; v_lockers := '[]'::jsonb; v_first := null; v_pending := '[]'::jsonb;
   for v_i in 0 .. jsonb_array_length(p_items) - 1 loop
     item := p_items->v_i;
     part := p_plan->'items'->v_i;
@@ -1765,6 +1844,19 @@ begin
         v_created := v_created || jsonb_build_array(jsonb_build_object('type','ms','id',lrow->>'id','name',lrow->>'name','amount',0,'lesson',true));
       end if;
     else
+      if coalesce((item->>'deferred')::boolean, false) then
+        v_sale_id := public.gm_add_sale(v_member_id, v_member_name, item->>'name', '락커', p_plan->>'method',
+          v_amt, (part->>'discount')::numeric, v_unpaid, '락커 후지정 · ' || coalesce(item->>'floor','상단') || ' 기준',
+          v_pay_date, v_pay_teacher, v_card, v_cash);
+        v_pl_id := public.gm_next_pl_id();
+        insert into public.gm_pending_lockers(id, member_id, sale_id, floor, months, amount, status, assigned_locker_no, assigned_at, memo, created_at)
+        values (v_pl_id, v_member_id, v_sale_id, coalesce(item->>'floor','상단'), coalesce(nullif((item->>'months')::int,0),1),
+          v_amt, '배정대기', 0, '', coalesce(item->>'memo',''), public.gm_now_s());
+        v_pending := v_pending || jsonb_build_array(jsonb_build_object('id', v_pl_id, 'floor', coalesce(item->>'floor','상단'),
+          'months', coalesce(nullif((item->>'months')::int,0),1), 'amount', v_amt, 'saleId', v_sale_id));
+        v_created := v_created || jsonb_build_array(jsonb_build_object('type','locker','deferred',true,'pendingId',v_pl_id,
+          'name',item->>'name','amount',v_amt));
+      else
       v_info := public.gm_assign_locker_row((item->>'lockerNo'), v_member_id, (item->>'months')::text, item->>'memo', item->>'pin');
       if not coalesce((v_info->>'ok')::boolean, false) then raise exception '%', coalesce(v_info->>'message', '락커를 배정하지 못했습니다.'); end if;
       perform public.gm_add_sale(v_member_id, v_member_name, v_info->>'msName', '락커', p_plan->>'method',
@@ -1772,10 +1864,11 @@ begin
       v_lockers := v_lockers || jsonb_build_array(jsonb_build_object('no', (v_info->>'no')::int, 'floor', v_info->>'floor',
         'end', v_info->>'end', 'amount', v_amt));
       v_created := v_created || jsonb_build_array(jsonb_build_object('type','locker','no',(v_info->>'no')::int,'name',v_info->>'msName','amount',v_amt));
+      end if;
     end if;
   end loop;
   return jsonb_build_object('ok', true, 'created', v_created, 'memberships', v_members, 'lessonMemberships', v_lesson,
-                            'lockers', v_lockers, 'firstMsView', v_first);
+                            'lockers', v_lockers, 'pendingLockers', v_pending, 'firstMsView', v_first);
 end $$;
 
 -- ── 관리자: 신규 회원 등록 (Code.gs registerMember) ──────────────────────────
@@ -1806,7 +1899,12 @@ begin
     if coalesce(v_payload->>'priceId', '') = '' then return public.gm_fail('등록할 상품을 선택해 주세요.'); end if;
     v_raw := v_raw || jsonb_build_array(jsonb_build_object('type','ms', 'priceId', v_payload->>'priceId', 'startDate', v_payload->>'startDate'));
   end if;
-  if round(public.gm_num(coalesce(v_payload->>'lockerNo',''))) > 0 then
+  if upper(public.gm_trim(coalesce(v_payload->>'lockerNo',''))) in ('DEFERRED','후지정')
+     or coalesce(v_payload->>'lockerDeferred','') in ('true','1','Y','y') then
+    v_raw := v_raw || jsonb_build_array(jsonb_build_object('type','locker', 'deferred', true, 'lockerNo', 0,
+      'months', v_payload->>'lockerMonths', 'floor', coalesce(nullif(v_payload->>'lockerFloor',''),'상단'),
+      'pin', v_payload->>'lockerPin', 'memo', v_payload->>'lockerMemo'));
+  elsif round(public.gm_num(coalesce(v_payload->>'lockerNo',''))) > 0 then
     v_raw := v_raw || jsonb_build_array(jsonb_build_object('type','locker', 'lockerNo', v_payload->>'lockerNo',
       'months', v_payload->>'lockerMonths', 'pin', v_payload->>'lockerPin', 'memo', v_payload->>'lockerMemo'));
   end if;
@@ -1857,6 +1955,7 @@ begin
     'membershipId', coalesce(v_written->'firstMsView'->>'id', ''),
     'lessonMembershipId', v_lesson_id,
     'memberNo', v_no, 'items', v_written->'created', 'lockers', v_written->'lockers',
+    'pendingLockers', v_written->'pendingLockers',
     'total', v_total, 'member', v_member);
 end $$;
 
@@ -1878,11 +1977,14 @@ begin
   if not found then return public.gm_fail('회원을 찾을 수 없습니다.'); end if;
   if coalesce(jsonb_array_length(v_payload->'items'), 0) > 0 then
     v_raw := v_payload->'items';
-  elsif coalesce(v_payload->>'priceId','') <> '' or round(public.gm_num(coalesce(v_payload->>'lockerNo',''))) > 0 then
+  elsif coalesce(v_payload->>'priceId','') <> '' or round(public.gm_num(coalesce(v_payload->>'lockerNo',''))) > 0
+        or upper(public.gm_trim(coalesce(v_payload->>'lockerNo',''))) in ('DEFERRED','후지정') then
     v_raw := jsonb_build_array(jsonb_build_object(
       'type', case when coalesce(v_payload->>'priceId','') <> '' then 'ms' else 'locker' end,
       'priceId', v_payload->>'priceId', 'startDate', v_payload->>'startDate',
-      'lockerNo', v_payload->>'lockerNo', 'months', v_payload->>'lockerMonths',
+      'lockerNo', v_payload->>'lockerNo', 'deferred', case when upper(public.gm_trim(coalesce(v_payload->>'lockerNo',''))) in ('DEFERRED','후지정') then 'true' else 'false' end,
+      'floor', v_payload->>'lockerFloor',
+      'months', v_payload->>'lockerMonths',
       'pin', v_payload->>'lockerPin', 'memo', v_payload->>'lockerMemo'));
   end if;
   if jsonb_array_length(v_raw) = 0 then return public.gm_fail('결제할 상품이나 락커를 골라 주세요.'); end if;
@@ -1918,7 +2020,7 @@ begin
     'memberships', case when v_written->'firstMsView' is null or v_written->'firstMsView' = 'null'::jsonb
                         then '[]'::jsonb else jsonb_build_array(v_written->'firstMsView') end,
     'msList', v_written->'memberships', 'lessonMemberships', v_written->'lessonMemberships',
-    'lockers', v_written->'lockers', 'items', v_created, 'total', v_total,
+    'lockers', v_written->'lockers', 'pendingLockers', v_written->'pendingLockers', 'items', v_created, 'total', v_total,
     'discount', v_plan->'discount', 'method', v_plan->>'method',
     'cardAmount', v_plan->'card', 'cashAmount', v_plan->'cash', 'unpaid', v_plan->'unpaid');
 end $$;
@@ -2498,6 +2600,7 @@ begin
   select * into m from public.gm_members where id = p_id;
   if not found then return public.gm_fail('회원을 찾을 수 없습니다.'); end if;
   update public.gm_locker_assign set status = '반납', return_date = v_today where member_id = p_id and status = '사용';
+  delete from public.gm_pending_lockers where member_id = p_id;
   delete from public.gm_memberships where member_id = p_id;
   delete from public.gm_sales where member_id = p_id;
   delete from public.gm_attendance where member_id = p_id;
@@ -2510,6 +2613,7 @@ create or replace function public.gm_cancel_sale(p_pin text, p_row text, p_reaso
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare n bigint := round(public.gm_num(p_row))::bigint; t public.gm_sales%rowtype; why text;
+        v_pend_cancel int := 0;
 begin
   if not public.gm_pin_ok(p_pin) then
     return public.gm_fail('비밀번호가 맞지 않습니다. 결제취소는 관리자 비밀번호(4자리)가 필요합니다.');
@@ -2523,10 +2627,15 @@ begin
   why := public.gm_trim(p_reason);
   if why = '' then why := '관리자 취소'; end if;
   update public.gm_sales set cancel_at = public.gm_now_s(), cancel_reason = why where id = n;
+  update public.gm_pending_lockers
+     set status = '취소', memo = public.gm_append_line(memo, '[결제취소] ' || public.gm_now_s() || ' ' || why)
+   where sale_id = n and status = '배정대기';
+  get diagnostics v_pend_cancel = row_count;
   return jsonb_build_object('ok', true,
     'message', coalesce(t.member_name,'') || ' ' || coalesce(t.membership_name,'') || ' ' ||
-               public.gm_fmt_num(coalesce(t.amount,0)) || '원 결제를 취소했습니다. (매출 합계에서 뺐습니다)',
-    'row', n);
+               public.gm_fmt_num(coalesce(t.amount,0)) || '원 결제를 취소했습니다. (매출 합계에서 뺐습니다)' ||
+               case when v_pend_cancel > 0 then ' · 락커 후지정 대기도 취소했습니다.' else '' end,
+    'row', n, 'pendingCanceled', v_pend_cancel);
 end $$;
 
 -- ── v10.19 결제 상세 수정 보조 ────────────────────────────────────────────────
@@ -2793,6 +2902,9 @@ begin
     teacher = case when jsonb_exists(v_patch, 'teacher') then teacher else t.teacher end,
     memo = case when jsonb_exists(v_patch, 'memo') then memo else t.memo end
   where id = n returning * into t;
+  if haveMoney then
+    update public.gm_pending_lockers set amount = t.amount where sale_id = n and status = '배정대기';
+  end if;
 
   -- 2. 연결된 수강권과 결합상품 짝
   if v_has_ms and not msLocked then
@@ -3770,7 +3882,7 @@ revoke all on function public.gm_alert_log(text, text, text, text, text) from pu
 revoke all on function public.gm_append_line(text, text) from public, anon, authenticated;
 revoke all on function public.gm_append_member_memo(text, text) from public, anon, authenticated;
 revoke all on function public.gm_apply_hold_release(text, text, boolean, text, text) from public, anon, authenticated;
-revoke all on function public.gm_assign_locker(text, text, text, text, text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text) from public, anon, authenticated;
 revoke all on function public.gm_assign_locker_row(text, text, text, text, text) from public, anon, authenticated;
 revoke all on function public.gm_assign_teacher(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.gm_attendance_view_json(public.gm_attendance) from public, anon, authenticated;
@@ -3831,6 +3943,7 @@ revoke all on function public.gm_next_alert_id() from public, anon, authenticate
 revoke all on function public.gm_next_extend_id() from public, anon, authenticated;
 revoke all on function public.gm_next_history_id() from public, anon, authenticated;
 revoke all on function public.gm_next_la_id() from public, anon, authenticated;
+revoke all on function public.gm_next_pl_id() from public, anon, authenticated;
 revoke all on function public.gm_next_member_id() from public, anon, authenticated;
 revoke all on function public.gm_next_ms_id() from public, anon, authenticated;
 revoke all on function public.gm_next_price_id() from public, anon, authenticated;
@@ -3889,7 +4002,7 @@ grant execute on function public.gm_add_cash_entry(text, jsonb) to anon, authent
 grant execute on function public.gm_add_membership(text, text, jsonb) to anon, authenticated;
 grant execute on function public.gm_add_teacher(text, text) to anon, authenticated;
 grant execute on function public.gm_adjust_remain(text, text, text, text) to anon, authenticated;
-grant execute on function public.gm_assign_locker(text, text, text, text, text, text, jsonb) to anon, authenticated;
+grant execute on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text) to anon, authenticated;
 grant execute on function public.gm_assign_teacher(text, text, jsonb) to anon, authenticated;
 grant execute on function public.gm_auto_extend_preview(jsonb) to anon, authenticated;
 grant execute on function public.gm_batch_extend(text, jsonb) to anon, authenticated;

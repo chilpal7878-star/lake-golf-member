@@ -259,7 +259,7 @@
     var order = { '미납': 0, '연기': 1, '유효': 2, '만기예정': 3, '만료': 4, '환불': 5, '양도': 6 };
     return order[ms.status] === undefined ? 9 : order[ms.status];
   }
-  function memberView(m, memberships, lockers) {
+  function memberView(m, memberships, lockers, pending) {
     var list = memberships || [];
     var unpaid = 0, activeCount = 0, daysLeft = null;
     var flags = {};
@@ -288,6 +288,7 @@
       teacher: cellStr(m['담당강사']), group: cellStr(m['회원그룹']) || '정기회원',
       joinDate: cellStr(m['가입일']), point: num(m['포인트']), memo: cellStr(m['메모']),
       address: cellStr(m['주소']), memberships: list, lockers: lockerNos, status: status,
+      pendingLockers: pending || [],
       unpaid: unpaid, activeCount: activeCount, daysLeft: daysLeft
     };
   }
@@ -758,10 +759,24 @@
       });
     }
     var memberRows = mapped.members;
+    var pendingAll = [], pendingByMember = {};
+    var rawPends = raw.pending_lockers || [];
+    for (var pk = 0; pk < rawPends.length; pk++) {
+      var rp = rawPends[pk];
+      var pv = { id: cellStr(rp.id), memberId: cellStr(rp.member_id), saleId: num(rp.sale_id),
+        floor: cellStr(rp.floor) || '상단', months: num(rp.months) || 1, amount: num(rp.amount),
+        status: cellStr(rp.status) || '배정대기', assignedLockerNo: num(rp.assigned_locker_no),
+        assignedAt: cellStr(rp.assigned_at), memo: cellStr(rp.memo), created: cellStr(rp.created_at) };
+      pendingAll.push(pv);
+      if (pv.status === '배정대기') {
+        if (!pendingByMember[pv.memberId]) pendingByMember[pv.memberId] = [];
+        pendingByMember[pv.memberId].push(pv);
+      }
+    }
     var members = [];
     for (var mj = 0; mj < memberRows.length; mj++) {
       var mid = cellStr(memberRows[mj]['회원ID']);
-      members.push(memberView(memberRows[mj], byMember[mid] || [], memberLockerNos(mid, mapped.lockerAssign)));
+      members.push(memberView(memberRows[mj], byMember[mid] || [], memberLockerNos(mid, mapped.lockerAssign), pendingByMember[mid] || []));
     }
     var oa = { '미납': 0, '유효': 1, '만기예정': 2, '연기': 3, '수강권없음': 4, '환불': 5, '만료': 6 };
     members.sort(function (a, b) {
@@ -801,7 +816,7 @@
       teacherStats: teacherStats(teachers, memberRows, salesAllFull),
       groups: MEMBER_GROUPS,
       members: members, memberships: memberships, dashboard: dashboard, products: products,
-      lockers: lockers, zones: lockerZones(lockers),
+      lockers: lockers, zones: lockerZones(lockers), pendingLockers: pendingAll,
       attendance: att.slice(0, 200), attendanceToday: todayAtt,
       attendanceRecent: recentAttendance(att, today, 7), visitors: vis,
       lessonStatus: lessonStatus(mon, settings, { memberRows: memberRows, lessonRows: mapped.lessonRows }, today),
@@ -840,7 +855,7 @@
       case 'dayAttendance': return rpc('gm_day_attendance', { p_pin: pin, p_member_id: args[0], p_date: args[1] || '' });
       case 'addAdminAttendance': return rpc('gm_add_admin_attendance', { p_pin: pin, p_member_id: args[0], p_membership_id: args[1], p_date: args[2] || '', p_time: args[3] === undefined || args[3] === null ? '' : String(args[3]) });
       case 'deleteAttendance': return rpc('gm_delete_attendance', { p_pin: args[1], p_row: String(args[0]) });
-      case 'assignLocker': return rpc('gm_assign_locker', { p_pin: pin, p_locker_no: String(args[0]), p_member_id: args[1], p_months: String(args[2] === undefined || args[2] === null ? '1' : args[2]), p_memo: args[3] === undefined || args[3] === null ? null : String(args[3]), p_locker_pin: args[4] === undefined || args[4] === null ? null : String(args[4]), p_pay: args[5] || {} });
+      case 'assignLocker': return rpc('gm_assign_locker', { p_pin: pin, p_locker_no: String(args[0]), p_member_id: args[1], p_months: String(args[2] === undefined || args[2] === null ? '1' : args[2]), p_memo: args[3] === undefined || args[3] === null ? null : String(args[3]), p_locker_pin: args[4] === undefined || args[4] === null ? null : String(args[4]), p_pay: args[5] || {}, p_pending_id: args[6] === undefined || args[6] === null || args[6] === '' ? null : String(args[6]) });
       case 'releaseLocker': return rpc('gm_release_locker', { p_pin: pin, p_no: String(args[0]) });
       case 'changeLocker': return rpc('gm_change_locker', { p_pin: pin, p_from: String(args[0]), p_to: String(args[1]), p_memo: args[2] === undefined || args[2] === null ? null : String(args[2]), p_locker_pin: args[3] === undefined || args[3] === null ? null : String(args[3]) });
       case 'checkoutVisitor': return rpc('gm_checkout_visitor', { p_pin: pin, p_at: args[0], p_member_id: args[1] });

@@ -10,6 +10,7 @@ truncate table
   public.gm_attendance,
   public.gm_sales,
   public.gm_locker_assign,
+  public.gm_pending_lockers,
   public.gm_memberships,
   public.gm_members,
   public.gm_income_expense,

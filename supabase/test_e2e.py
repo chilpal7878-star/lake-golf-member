@@ -348,6 +348,63 @@ a3 = [x for x in d['locker_assign'] if x['locker_no'] == 3 and x['member_id'] ==
 a4 = next(x for x in d['locker_assign'] if x['locker_no'] == 4 and x['member_id'] == TM and x['status'] == '사용')
 ok('3번은 반납·4번은 사용(기간 승계)', len(a3) == 1 and a3[0]['status'] == '반납' and a3[0]['return_date'] == TODAY and a4['end_date'] == ds(59) and a4['pin'] == '', (a3, a4))
 
+print('== 6b. 락커 후지정 결제 → 추후 0원 번호 배정 ==')
+r = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '후지정회원', 'phone': '010-3232-5656', 'gender': '남', 'teacher': '최서인프로', 'group': '정기회원',
+    'items': [{'priceId': 'PR018'}], 'startDate': TODAY,
+    'paymentMethod': '카드', 'splitCombo': False,
+    'lockerNo': 'DEFERRED', 'lockerMonths': '2', 'lockerFloor': '하단', 'lockerMemo': '후지정 테스트', 'memo': '후지정'}})
+ok('registerMember 후지정 락커 ok (pendingLockers 1 · 배정 0)', r.get('ok') is True and len(r.get('pendingLockers') or []) == 1 and len(r.get('lockers') or []) == 0, r)
+TM_DEF = r.get('memberId'); PD1 = (r.get('pendingLockers') or [{}])[0].get('id')
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+pend = next((x for x in d.get('pending_lockers', []) if x['id'] == PD1), None)
+ok('후지정 행: 하단 2개월 · 30000원 · 배정대기 · sale_id 연결', pend and pend['member_id'] == TM_DEF and pend['floor'] == '하단' and pend['months'] == 2 and float(pend['amount']) == 30000 and pend['status'] == '배정대기' and pend['assigned_locker_no'] == 0 and pend['sale_id'] > 0, pend)
+sale_def = next((x for x in d['sales_all_top'] if x['id'] == (pend or {}).get('sale_id')), None)
+ok('매출: 락커 · 락커 후지정 (2개월) · 30000 카드 · 후지정 메모', sale_def and sale_def['kind'] == '락커' and sale_def['membership_name'] == '락커 후지정 (2개월)' and float(sale_def['amount']) == 30000 and sale_def['method'] == '카드' and '후지정' in sale_def['memo'] and sale_def['cancel_at'] == '', sale_def)
+ok('후지정만으로는 락커 배정 없음', all(x['member_id'] != TM_DEF for x in d['locker_assign']))
+ok('회원 뷰(register 응답)에 pendingLockers 노출', len((r.get('member') or {}).get('pendingLockers') or []) == 1)
+_used_now = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
+FREE_DEF = next(str(n) for n in range(30, 229) if n not in _used_now)
+bad = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_DEF, 'p_member_id': TMO, 'p_months': '2', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': PD1})
+ok('다른 회원 후지정 건 배정 거부', bad.get('ok') is False and '다른 회원' in bad.get('message', ''), bad)
+bad = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_DEF, 'p_member_id': TM_DEF, 'p_months': '2', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': 'PL999'})
+ok('없는 후지정 건 거부', bad.get('ok') is False, bad)
+sales_before = [x for x in d['sales_all_top'] if x['member_id'] == TM_DEF]
+r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_DEF, 'p_member_id': TM_DEF, 'p_months': '1', 'p_memo': '후지정배정', 'p_locker_pin': '2468', 'p_pay': {'paymentMethod': '카드'}, 'p_pending_id': PD1})
+ok('후지정 건으로 빈 락커 배정 ok (0원 · 2개월 · usedPending)', r.get('ok') is True and r.get('lockerNo') == int(FREE_DEF) and r.get('amount') == 0 and r.get('usedPending') is True and r.get('method') == '후지정' and r.get('end') == ds(59), r)
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+la = next((x for x in d['locker_assign'] if x['locker_no'] == int(FREE_DEF) and x['status'] == '사용'), None)
+ok('락커 배정 행 생성(회원 · 종료일 +59일 · 비번 2468)', la and la['member_id'] == TM_DEF and la['end_date'] == ds(59) and la['pin'] == '2468', la)
+pend2 = next(x for x in d['pending_lockers'] if x['id'] == PD1)
+ok('후지정 상태 배정완료 · assigned_locker_no · assigned_at', pend2['status'] == '배정완료' and pend2['assigned_locker_no'] == int(FREE_DEF) and pend2['assigned_at'] != '', pend2)
+sales_after = [x for x in d['sales_all_top'] if x['member_id'] == TM_DEF]
+ok('배정 시 추가 매출 없음 (중복 결제 0원)', len(sales_after) == len(sales_before), (len(sales_before), len(sales_after)))
+ok('원 매출 메모에 배정 번호 기록', next(x for x in sales_after if x['id'] == pend2['sale_id'])['memo'].endswith(FREE_DEF + '번 배정'))
+bad = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_DEF, 'p_member_id': TM_DEF, 'p_months': '2', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': PD1})
+ok('이미 배정된 후지정 건 재사용 거부', bad.get('ok') is False and '이미' in bad.get('message', ''), bad)
+r2 = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TM_DEF, 'p_payload': {
+    'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 3, 'floor': '상단'}],
+    'paymentMethod': '현금', 'splitCombo': False, 'memo': '후지정2'}})
+ok('addMembership 후지정 ok (상단 3개월 30000 현금)', r2.get('ok') is True and r2.get('total') == 30000 and r2.get('method') == '현금' and len(r2.get('pendingLockers') or []) == 1, r2)
+PD2 = (r2.get('pendingLockers') or [{}])[0].get('id')
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+p2 = next(x for x in d['pending_lockers'] if x['id'] == PD2)
+r = rpc('gm_cancel_sale', {'p_pin': PIN, 'p_row': str(p2['sale_id']), 'p_reason': '후지정 취소 테스트'})
+ok('후지정 결제 취소 → pendingCanceled 1 · 안내 문구', r.get('ok') is True and r.get('pendingCanceled') == 1 and '후지정' in r.get('message', ''), r)
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+p2b = next(x for x in d['pending_lockers'] if x['id'] == PD2)
+ok('후지정 상태 취소', p2b['status'] == '취소', p2b)
+bad = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_FOR_TMO, 'p_member_id': TM_DEF, 'p_months': '3', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': PD2})
+ok('취소된 후지정 건 배정 거부', bad.get('ok') is False and '취소' in bad.get('message', ''), bad)
+r3 = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TM_DEF, 'p_payload': {'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '상단'}], 'paymentMethod': '카드', 'splitCombo': False}})
+r4 = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TM_DEF, 'p_payload': {'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '상단'}], 'paymentMethod': '카드', 'splitCombo': False}})
+r5 = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TM_DEF, 'p_payload': {'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '상단'}], 'paymentMethod': '카드', 'splitCombo': False}})
+ok('락커 3칸 제한: 사용1 + 후지정2까지 ok · 세 번째 후지정 거부', r3.get('ok') is True and r4.get('ok') is True and r5.get('ok') is False and '3칸' in r5.get('message', ''), (r3.get('ok'), r4.get('ok'), r5))
+r = rpc('gm_delete_member', {'p_pin': PIN, 'p_id': TM_DEF})
+ok('후지정 회원 삭제 ok', r.get('ok') is True, r)
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+ok('회원 삭제 시 후지정 행 연쇄 삭제 · 락커 반납', all(x['member_id'] != TM_DEF for x in d['pending_lockers']) and all(x['member_id'] != TM_DEF or x['status'] != '사용' for x in d['locker_assign']))
+
 print('== 7. 수강권 연장(상품 재등록)·일수 연장 ==')
 r = rpc('gm_extend_membership', {'p_pin': PIN, 'p_id': MS_FIX, 'p_payload': {
     'priceId': 'PR005', 'startDate': ds(30), 'paymentMethod': '카드', 'discount': '10000', 'payTeacher': '이원프로', 'payDate': TODAY}})
@@ -720,7 +777,7 @@ for n, det in FAILS:
 
 # ── 정리 (관리 토큰이 있을 때만): 테스트가 만든 회원·행 제거, 기준 시드는 유지 ──────
 if TOKEN and not DRY:
-    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L')) if x]
+    members = [x for x in (TM, TM2, TM3, globals().get('TMO'), globals().get('TM_PRD'), globals().get('TM_L'), globals().get('TM_DEF')) if x]
     stmts = []
     if members:
         inlist = ",".join("'%s'" % x for x in members)
@@ -728,6 +785,7 @@ if TOKEN and not DRY:
             "delete from public.gm_history where member_id in (%s)" % inlist,
             "delete from public.gm_attendance where member_id in (%s)" % inlist,
             "delete from public.gm_sales where member_id in (%s)" % inlist,
+            "delete from public.gm_pending_lockers where member_id in (%s)" % inlist,
             "delete from public.gm_locker_assign where member_id in (%s)" % inlist,
             "delete from public.gm_alerts where member_id in (%s)" % inlist,
             "delete from public.gm_memberships where member_id in (%s)" % inlist,

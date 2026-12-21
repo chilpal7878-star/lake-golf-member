@@ -16,7 +16,7 @@
 - RLS 는 `gm_*` 테이블 전부 켜져 있고(정책 없음 = anon 직접 접근 불가), 화면은 `security definer` RPC 로만 동작합니다.
 - 헬퍼 함수는 `public/anon/authenticated` 실행 권한을 회수했고, **공개 RPC 43개만** anon·authenticated 실행을 허용합니다 (`schema.sql` 끝의 권한 블록).
 
-## 2. 테이블 (`gm_*`, 14개)
+## 2. 테이블 (`gm_*`, 15개)
 
 | 테이블 | 내용 |
 |---|---|
@@ -26,6 +26,7 @@
 | `gm_prices` | 가격행 22개 (PR001~PR022 — 플렉스짐과 100% 동일) |
 | `gm_lockers` | 락커 228칸 (상단 103 / 하단 125, 그룹·구역·위치 그대로) |
 | `gm_locker_assign` | 락커 배정 (사용/반납 · 기간 · 비번 · 슬롯) |
+| `gm_pending_lockers` | 락커 후지정 결제 (번호 미지정 결제 → 추후 빈 락커 번호를 추가결제 0원으로 배정 · 배정대기/배정완료/취소 · 매출 `sale_id` 연결) |
 | `gm_attendance` | 출석 (일시 · 처리결과 · 잔여회수 · 락커 · 강사 · 예약시간 · 메모) |
 | `gm_sales` | 매출 (구분: 신규/재등록/레슨/락커/연장/환불/수납/양도 · 수단 · 카드/현금금액 · 할인 · 미수 · 취소) |
 | `gm_income_expense` | 수입지출 |
@@ -43,12 +44,20 @@
   - `p_patch.priceId`(또는 `p_price_id`)를 주면 연결된 수강권의 **상품·가격행·상품명·분류·개월·횟수제 여부·총/잔여 횟수**를 새 상품 기준으로 바꾸고, `gm_sales.membership_name` 도 새 상품명으로 바꿉니다. 입장시간 제한은 수강권의 `product_id`(→`gm_products.attend_start/attend_end`)를 따라 **키오스크에 즉시 반영**됩니다(예: 주간 이용권 3개월 07:00~15:00 → 종일 이용권 3개월 07:00~23:00).
   - 개월 수가 바뀌면 `endDate`를 따로 주지 않았을 때 종료일을 시작일+개월×30−1로 자동 계산합니다. `환불·양도` 수강권과 `결합상품 분리 레슨권` 은 상품을 바꿀 수 없습니다. 상품 변경은 `gm_history` 에 구분 `상품변경`(상품·가격행·입장시간 상세)으로 남고, 수강권 메모에도 `[상품변경]` 줄이 붙습니다. 결합상품 본 수강권의 상품을 바꾸면 분리 레슨권의 `product_id`·메모의 상품명도 함께 맞춥니다.
 - 락커: `gm_assign_locker` · `gm_change_locker` · `gm_release_locker`
+  - **v10.23 락커 후지정**: 결제 항목에 `{type:'locker', deferred:true, lockerNo:0, months, floor:'상단'|'하단'}`(또는 `lockerNo:'DEFERRED'`)을 주면 번호 없이 락커 요금(선택 층 월요금×개월)으로 결제하고 `gm_pending_lockers` 에 `배정대기` 행을 만듭니다(`gm_sales` 에는 `구분: 락커`, `수강명: 락커 후지정 (N개월)`). `gm_assign_locker(..., p_pending_id)` 로 빈 락커를 배정하면 개월 수는 후지정 건을 따르고 **추가 매출 없이 0원**으로 배정되며, 후지정 행은 `배정완료`(배정 번호·일시)가 되고 원 매출 메모에 `→ N번 배정` 이 붙습니다. 배정대기 중 결제를 취소(`gm_cancel_sale`)하면 후지정도 `취소`, 회원 삭제 시 함께 지워집니다. 후지정 대기도 락커 3칸 제한에 포함됩니다.
+  - 관리자 화면: `신규회원등록`·`회원통합결제` 의 락커 선택에 **`락커 후지정 (번호 미지정)`** + 기준 층 선택(상단/하단 요금). 회원카드·회원목록·락커현황에 `락커 후지정 대기 (N개월)` 와 `번호 배정 »` 버튼이 보이고, 빈 락커 배정 모달에서 후지정 회원을 고르면 **`후지정 결제 건 사용 (N개월 · 추가결제 0원)`** 이 자동 체크됩니다(끄면 새로 결제).
 - 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
   - `gm_save_lesson_rows` 의 예약시간(`plan`)·방문시간(`visit`)은 **24시간 `HH:MM`**(00:00~23:59)으로 저장합니다. `1930`·`9:30` 같은 입력도 `19:30`·`09:30` 으로 정규화하고, `25:61`·`2460` 처럼 범위를 벗어난 시간은 거부합니다.
   - **v10.21**: 방문시간(`visit`)이 비어 있으면 예약시간(`plan`)을 복사하지 않고 `at` 을 날짜(`YYYY-MM-DD`)만으로 저장합니다 → 회차 창 `방문시간`은 `--:--`(빈칸)으로 표시됩니다. 회원이 실제로 출석(키오스크 `gm_kiosk_checkin` · 관리자 `gm_add_admin_attendance`, 오늘)하면 오늘의 `레슨예약` 행 중 방문시간이 비어 있는 행(`length(at) < 16`)에 실제 출석 시각을 자동으로 기록하고 처리결과를 `레슨`(출석완료)으로 바꿉니다(`gm_stamp_today_lessons`). 종일/주간 이용권만 출석해도 오늘 레슨이 함께 출석 처리되고, 키오스크 팝업 `오늘 레슨 예약` 도 `14:00 (최서인프로) · 출석완료` 로 표시됩니다.
 - 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
+
+### v10.23 락커 후지정 결제 · 달력 공휴일 · 기본정보 표 정리
+
+- **락커 후지정 결제 → 추후 0원 번호 배정**: 위 `gm_pending_lockers` · `gm_assign_locker(p_pending_id)` · UI 흐름 참고.
+- **회원 상세 달력 공휴일 표시**: `admin.html` 안에 자체 정적 `KR_HOLIDAYS`(2026-12~2028, 음력·대체공휴일) + `KR_FIXED_ANNUAL_HOLIDAYS`(매년 양력 8개)를 두고, 공휴일은 일요일과 같은 빨간색 숫자 + 붉은 배경 + 작은 라벨(예: `성탄절`·`설연휴`·`설 대체`)로 표시합니다. `title` 에도 날짜와 공휴일 이름이 붙고, 달력 범례에 `공휴일` 이 추가됩니다. 레슨 예약 앱 `holidays` 테이블과는 100% 분리(조회하지 않음).
+- **회원카드 `기본정보` 표**: `th` 를 112px `white-space:nowrap` 으로 고정해 `회원가입일`·`유효 수강권` 이 두 줄로 깨지지 않게 하고, 표를 `table-layout:auto`·내용 폭(`width:auto;max-width:100%`)으로 바꿔 오른쪽 큰 빈칸을 없앴습니다. 모바일(≤900px)에서는 `th` 92px.
 
 ### v10.22 자동 새로고침
 
