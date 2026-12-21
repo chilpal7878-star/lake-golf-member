@@ -429,6 +429,7 @@ a{color:var(--blue);text-decoration:none}
 .field .hint{font-size:12.5px;color:var(--muted)}
 .field .hint.ok{color:#047857;font-weight:700}
 .field .hint.bad{color:#b42318;font-weight:700}
+.field .lockedval{border:1px solid var(--line);border-radius:4px;padding:7px 9px;font-size:14.5px;background:#f8fafc;width:100%;font-weight:700;color:#111827}
 #fMemberNo.bad{border-color:#d92d20;background:#fff5f5}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .seg{display:flex;gap:4px}
@@ -3555,12 +3556,16 @@ var pickMode = !no;
 if (pickMode && !emptyLockers().length) { showToast('빈 락커가 없습니다.', true); return; }
 if (pickMode || l.state === '빈락커') {
 state.form = { mode: 'locker', lockerNo: pickMode ? 0 : Number(no), pickLocker: pickMode, months: 1, paymentMethod: '카드', pendingId: '' };
+var lockedMember = presetMember ? findMember(presetMember) : null;
+var memberFieldHtml = lockedMember
+? '<div class="field"><label>회원</label><div class="lockedval" id="lMemberView">' + esc(lockedMember.name) + ' (' + esc(lockedMember.no) + ' · ' + esc(lockedMember.status) + ')</div><input type="hidden" id="lMember" value="' + esc(lockedMember.id) + '"><div class="hint">이 회원의 락커 번호만 배정합니다.</div><div id="lPendingBox"></div></div>'
+: '<div class="field"><label>회원</label><select id="lMember" onchange="onLockerMemberChange()">' + memberOptions(presetMember || state.memberId) + '</select><div class="hint">한 회원은 락커 3칸까지 쓸 수 있습니다.</div><div id="lPendingBox"></div></div>';
 var head = pickMode
 ? '<h2 id="lTitle">락커 번호 선택</h2><div class="sub" id="lSub">번호 배정 » — 빈 락커를 고르세요</div>'
 : '<h2 id="lTitle">' + no + '번 락커</h2><div class="sub" id="lSub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · 월 ' + won(l.rate) + '</div>';
 var html = head +
 (pickMode ? '<div class="field"><label>빈 락커</label><select id="lLockerNo" onchange="onLockerPickChange()">' + lockerPickOptions('') + '</select><div class="hint">빈 락커만 고를 수 있습니다. 번호를 고르면 요금이 여기에 반영됩니다.</div></div>' : '') +
-'<div class="field"><label>회원</label><select id="lMember" onchange="onLockerMemberChange()">' + memberOptions(presetMember || state.memberId) + '</select><div class="hint">한 회원은 락커 3칸까지 쓸 수 있습니다.</div><div id="lPendingBox"></div></div>' +
+memberFieldHtml +
 '<div class="row2"><div class="field"><label>기간</label><select id="lMonths" onchange="refreshLockerPay()">' + monthOptions(1) + '</select></div>' +
 '<div class="field"><label>비밀번호</label><input id="lPin" type="text" inputmode="numeric" placeholder="4자리 (선택)"></div></div>' +
 '<div class="field"><label>메모</label><input id="lMemo" type="text" placeholder="예: 8개월권 무료"></div>' +
