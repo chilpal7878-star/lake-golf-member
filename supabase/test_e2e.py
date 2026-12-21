@@ -795,6 +795,32 @@ ok('markAlertsRead 전체 처리', r.get('ok') is True, r)
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 eq('읽지 않은 알림 0', d['alert_unread'], 0)
 
+print('== 17. 오늘 출석 1명 기준 집계 (v10.25) ==')
+def _today_checkin_rows(adm):
+    return [a for a in (adm.get('attendance_top') or [])
+            if a.get('date') == TODAY and a.get('result') in ('정상', '재입실', '관리자출석', '레슨')]
+def _uniq_members(rows):
+    return len({a['member_id'] for a in rows if (a.get('member_id') or '') != ''}) + sum(1 for a in rows if not a.get('member_id'))
+admB = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+rowsB = _today_checkin_rows(admB)
+kiB = rpc('gm_kiosk_info', {})
+ok('v10.25: 키오스크 오늘 출석(checkins) = 오늘 출석한 고유 회원 수',
+   kiB.get('checkins') == _uniq_members(rowsB), (kiB.get('checkins'), _uniq_members(rowsB), len(rowsB)))
+prev_tm = [a for a in rowsB if a.get('member_id') == TM]
+# TM(테스트회원)은 이미 오늘 레슨 출석 1줄이 있음 → 같은 회원으로 종일 이용권 관리자출석 1줄 더 추가
+r = rpc('gm_add_admin_attendance', {'p_pin': PIN, 'p_member_id': TM, 'p_membership_id': MS_MAIN, 'p_date': TODAY, 'p_time': '0800'})
+ok('v10.25: 같은 회원에 두 번째 출석 줄 추가 ok', r.get('ok') is True, r)
+admA = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+rowsA = _today_checkin_rows(admA)
+kiA = rpc('gm_kiosk_info', {})
+tm_rows = [a for a in rowsA if a.get('member_id') == TM]
+ok('v10.25: 출석 줄은 1줄 늘었지만 같은 회원 → 키오스크 오늘 출석(checkins)은 그대로(고유 회원 수)',
+   len(rowsA) == len(rowsB) + 1 and kiA.get('checkins') == kiB.get('checkins') == _uniq_members(rowsA),
+   (len(rowsB), len(rowsA), kiB.get('checkins'), kiA.get('checkins'), _uniq_members(rowsA)))
+ok('v10.25: 한 회원이 오늘 2줄 이상 출석(레슨+관리자출석)해도 오늘 출석은 1명으로 집계',
+   len(tm_rows) == len(prev_tm) + 1 and len(tm_rows) >= 2 and _uniq_members(rowsA) < len(rowsA),
+   ([a.get('result') for a in tm_rows], _uniq_members(rowsA), len(rowsA)))
+
 print()
 print('PASS', PASS, '| FAIL', FAIL)
 for n, det in FAILS:

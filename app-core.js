@@ -431,6 +431,20 @@
     var r = String(result === undefined || result === null ? '' : result);
     return r === '정상' || r === '재입실' || r === '관리자출석' || r === '레슨';
   }
+  /* v10.25 — 오늘 출석은 기록 줄 수가 아니라 '출석한 고유 회원 수' (1일 1명=1).
+     같은 회원이 이용권+레슨으로 2줄 출석해도 1로 셉니다. 회원ID가 빈 줄은 각각 1로 셉니다. */
+  function checkinMemberCount(rows) {
+    if (!rows || !rows.length) return 0;
+    var seen = {}, n = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var a = rows[i];
+      var mid = cellStr(a && (a.memberId !== undefined ? a.memberId : a['회원ID']));
+      if (!mid) { n++; continue; }
+      if (seen[mid]) continue;
+      seen[mid] = true; n++;
+    }
+    return n;
+  }
   function isVisitResult(r) {
     var v = cellStr(r['처리결과']);
     return v === '정상' || v === '재입실' || v === '관리자출석' || v === '레슨';
@@ -550,7 +564,7 @@
       memberUnpaid: 0, memberHold: 0, memberRefund: 0, memberNoMembership: 0,
       msTotal: 0, msNew: 0, msRe: 0, msSoon: 0, msUnpaid: 0, msRefund: 0, msHold: 0,
       msActive: 0, msExpired: 0, unpaidAmount: 0, todayVisitors: 0,
-      todayCheckins: todayAtt ? todayAtt.length : 0, lockerTotal: 0, lockerUsed: 0, lockerFree: 0
+      todayCheckins: checkinMemberCount(todayAtt), lockerTotal: 0, lockerUsed: 0, lockerFree: 0
     };
     var i;
     for (i = 0; i < members.length; i++) {
@@ -921,7 +935,7 @@
       membershipView: membershipView, memberView: memberView, productView: productView,
       lockerViews: lockerViews, lockerZones: lockerZones, salesView: salesView,
       salesSummary: salesSummary, cashView: cashView, lessonStatus: lessonStatus,
-      attendanceAll: attendanceAll, visitors: visitors, dashboardOf: dashboardOf
+      attendanceAll: attendanceAll, visitors: visitors, dashboardOf: dashboardOf, checkinMemberCount: checkinMemberCount
     }
   };
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

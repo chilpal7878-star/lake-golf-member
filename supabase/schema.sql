@@ -3629,7 +3629,8 @@ declare s jsonb := public.gm_settings_json(); v_today text := public.gm_today_s(
 begin
   select count(distinct member_id) into visiting from public.gm_attendance
    where date = v_today and coalesce(exit_at,'') = '' and result in ('정상','재입실','관리자출석','레슨');
-  select count(*) into checkins from public.gm_attendance
+  -- v10.25: 오늘 출석은 기록 줄 수가 아니라 출석한 고유 회원 수 (이용권+레슨 2줄도 1명=1 · 회원ID 빈 줄은 각각 1)
+  select count(distinct coalesce(nullif(member_id,''), 'row:' || id::text)) into checkins from public.gm_attendance
    where date = v_today and result in ('정상','재입실','관리자출석','레슨');
   cooldown := coalesce(nullif(public.gm_num(s->>'재입실대기분'), 0), 10);
   return jsonb_build_object('ok', true, 'today', v_today,

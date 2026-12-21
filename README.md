@@ -53,6 +53,13 @@
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
 
+### v10.25 오늘 출석 1명 기준 집계(달력은 그대로)
+
+- **오늘 출석 = 출석한 고유 회원 수(1일 1명 = 1)**: 같은 회원이 하루에 이용권(이용권 출석)과 레슨(레슨 출석)을 함께 출석해 출석 기록이 2줄이어도 `오늘 출석`은 **1**로 잡힙니다. 회원 상세 달력의 출석 배지(`2`)·`방문현황`의 출석 기록 줄(2줄)·`이 달 출석` 건수는 지금처럼 기록 줄 수 그대로 유지됩니다.
+  - `app-core.js`: `dashboard.todayCheckins`를 `todayAtt.length` 대신 `checkinMemberCount(todayAtt)`(고유 `memberId` 수, 회원ID가 빈 줄은 각각 1)로 계산.
+  - `admin.html`: `통계/매출 → 출석통계`의 `오늘 출석`도 같은 기준(오늘·정상/재입실/관리자출석/레슨 결과의 고유 회원 수)으로 맞췄습니다.
+  - `supabase/schema.sql`: `gm_kiosk_info()`의 `checkins`를 `count(*)` → `count(distinct coalesce(nullif(member_id,''), 'row:' || id::text))`로 변경해 키오스크 상단 `오늘 출석 N건`도 같은 값으로 표시됩니다.
+
 ### v10.24 표 칸 너비 고정 · 상품·가격행 삭제(PIN 1004) · 상품관리 정리
 
 - **표 칸 너비 고정**: 회원카드 `기본정보`(`.fgt`)와 하단 내역 표(`#histTable`, 6개 탭)를 `table-layout:fixed` + `<colgroup>` 으로 바꿔 **내용이 있든 없든 열 경계가 항상 같습니다**. `.fgt` 는 `th` 112px(모바일 92px) · 값 칸 두 개가 나머지 폭의 정확히 50%씩(대칭)이고 일반 행 높이는 36px 로 일정합니다. 내역 표는 탭별로 열 폭을 고정했습니다(전체결제내역: 번호 46 · 결제일 104 · 수강종목 23% · 상태 92 · 기간/횟수 auto · 결제금액 112 · 강사 96 · 설정 164px). 1180px 이하에서는 표 최소폭(전체 900 · 수강 720 · 레슨 420 · 락커 420px)으로 `.tablewrap` 안에서 가로 스크롤합니다.

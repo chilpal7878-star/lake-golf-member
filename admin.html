@@ -4412,12 +4412,23 @@ if (String(a.date).substr(0, 7) !== mon) continue;
 rows.push(a);
 dayMap[a.date] = (dayMap[a.date] || 0) + 1;
 }
-var normal = 0, resit = 0, issue = 0, todayN = 0;
+var normal = 0, resit = 0, issue = 0;
 for (var j = 0; j < rows.length; j++) {
 if (rows[j].result === '정상') normal++;
 else if (rows[j].result === '재입실') resit++;
 else issue++;
-if (String(rows[j].date) === String(state.data.today)) todayN++;
+}
+/* v10.25 — 오늘 출석은 기록 줄 수가 아니라 출석한 고유 회원 수 (이용권+레슨 2줄도 1명=1) */
+var todaySeen = {}, todayN = 0;
+for (var tj = 0; tj < rows.length; tj++) {
+var tr = rows[tj];
+if (String(tr.date) !== String(state.data.today)) continue;
+var tres = String(tr.result || '');
+if (!(tres === '정상' || tres === '재입실' || tres === '관리자출석' || tres === '레슨')) continue;
+var tmid = String(tr.memberId || '');
+if (!tmid) { todayN++; continue; }
+if (todaySeen[tmid]) continue;
+todaySeen[tmid] = true; todayN++;
 }
 setHtml('salesVisitSummary',
 '<div class="sbox"><div class="lb">이 달 출석</div><div class="vl">' + rows.length + '건</div></div>' +
