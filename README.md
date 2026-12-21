@@ -53,6 +53,16 @@
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
 
+### v10.28 락커 후지정 — 번호 선택 드롭다운 + 결제일 기준 기간 설정
+
+- **`번호 배정 »` 모달 — 빈 락커 선택 드롭다운**: 회원카드·회원목록·락커현황의 `번호 배정 »` 버튼을 누르면 첫 번째 빈 락커를 자동으로 고르지 않고, 모달 제목이 `락커 번호 선택`(선택 전)으로 시작하며 **`빈 락커` 드롭다운(`#lLockerNo`, `-- 빈 락커 선택 --` + 빈 락커 `N번 (그룹 구역 · 층 · 월 rate원)`)** 이 나옵니다. 번호를 고르면 제목·부제(그룹 구역 · 층 · 월요금)와 `락커 요금` 이 바뀌고, 고르지 않고 `배정하기` 를 누르면 **`배정할 빈 락커 번호를 선택해 주세요.`** 로 막습니다. 기본정보 → `락커` 칸은 실제 락커가 없으면 계속 `-` + `락커 후지정 대기 N개월` 배지 + `번호 배정 »` 입니다.
+- **후지정 기간(시작일=결제일)**: `gm_pending_lockers` 에 `start_date` · `end_date` 컬럼 추가(`alter table ... add column if not exists`), `gm_sales` 에 표시용 `period` 컬럼 추가.
+  - `신규회원등록`·`회원통합결제` 의 `락커 후지정` 선택 시 **`락커 후지정 시작일`** 칸이 나옵니다(비워 두면 결제일이 시작일). 종료일 = 시작일 + 개월×30−1일. 미리보기·장바구니에 `시작 ~ 종료` 를 표시합니다.
+  - 서버(`gm_pay_items_from` · `gm_write_pay_items`)는 시작일을 `항목 startDate → lockerStartDate → payDate → startDate → 오늘` 순으로 정하고, 종료일과 함께 `gm_pending_lockers.start_date/end_date` 와 `gm_sales.period`(`YYYY.MM.DD~YYYY.MM.DD`)에 저장합니다. `결제내역` 의 `기간 / 횟수` 는 이제 후지정 락커 줄에도 `2026.12.21 ~ 2027.04.19` 로 표시됩니다(배정 후에는 락커 배정 기간 표시).
+  - `gm_assign_locker(..., p_pending_id, p_start_date)` 는 후지정 행에 저장된 기간을 그대로 승계해 `gm_locker_assign` 을 만들고(시작일을 `p_start_date` 로 주면 그 시작일로 다시 계산), 완료된 후지정 행의 기간도 맞춥니다.
+  - `결제 상세 → 수정`(`gm_update_payment_detail`)에서 락커(후지정·배정 락커) 결제의 `락커 시작일` · `락커 종료일` 을 바꿀 수 있고, `gm_sales.period` · `gm_pending_lockers.start_date/end_date` · 배정된 `gm_locker_assign` 기간이 함께 바뀝니다. (락커 결제에 횟수 수정은 거부)
+- `supabase/test_e2e.py`: 섹션 `6c. v10.28 락커 후지정 기간 설정` 추가(결제일=시작일 · 상세 수정 · 배정 시 기간 승계 · p_start_date 이어쓰기 · 배정 후 수정) 및 락커 결제 기간 수정 테스트 갱신 — **PASS 285 | FAIL 0**.
+
 ### v10.27 만료 수강권·락커 빨간 취소선 + 만료 수강권 횟수권 내역 `종료된 수강권 예약 불가`
 
 - **만료 상품 이름 빨간 취소선**: 기간이 끝난 이용권, 레슨권(횟수가 남아 있어도), 락커는 회원카드 `수강기간`·`락커` 칩, `결제내역`(수강종목), `수강내역`(수강명), `락커내역`(락커명)에서 이름이 빨간색(`#dc2626`/`#b91c1c`) + 취소선으로 표시됩니다. 만료회원 목록(`만기` 필터)의 수강명도 같습니다. `saleExpired`·`msExpired`가 `status === '만료'` 또는 `end < 오늘`을 기준으로 판단합니다(환불·취소 건 제외).

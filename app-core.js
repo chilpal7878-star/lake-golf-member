@@ -164,7 +164,7 @@
     return { '__row': r.id, '일시': r.at, '날짜': r.date, '회원ID': r.member_id, '회원명': r.member_name,
       '수강명': r.membership_name, '구분': r.kind, '결제수단': r.method, '금액': r.amount,
       '할인': r.discount, '미수': r.unpaid, '메모': r.memo, '강사': r.teacher, '취소일시': r.cancel_at,
-      '취소사유': r.cancel_reason, '카드금액': r.card_amount, '현금금액': r.cash_amount };
+      '취소사유': r.cancel_reason, '카드금액': r.card_amount, '현금금액': r.cash_amount, '기간': r.period || '' };
   }
   function kCash(r) {
     return { '__row': r.id, '일시': r.at, '날짜': r.date, '구분': r.kind, '항목': r.item,
@@ -495,7 +495,7 @@
       at: cellStr(r['일시']), date: cellStr(r['날짜']), memberId: cellStr(r['회원ID']),
       name: cellStr(r['회원명']), product: product, label: product, kind: kind,
       method: cellStr(r['결제수단']), amount: amount, discount: num(r['할인']), unpaid: num(r['미수']),
-      memo: cellStr(r['메모']), teacher: cellStr(r['강사']), canceled: !!cellStr(r['취소일시']),
+      memo: cellStr(r['메모']), teacher: cellStr(r['강사']), period: cellStr(r['기간']), canceled: !!cellStr(r['취소일시']),
       cancelAt: cellStr(r['취소일시']), cancelMemo: cellStr(r['취소사유']), __row: r['__row']
     };
     var sp = saleSplit(r);
@@ -780,7 +780,8 @@
       var pv = { id: cellStr(rp.id), memberId: cellStr(rp.member_id), saleId: num(rp.sale_id),
         floor: cellStr(rp.floor) || '상단', months: num(rp.months) || 1, amount: num(rp.amount),
         status: cellStr(rp.status) || '배정대기', assignedLockerNo: num(rp.assigned_locker_no),
-        assignedAt: cellStr(rp.assigned_at), memo: cellStr(rp.memo), created: cellStr(rp.created_at) };
+        assignedAt: cellStr(rp.assigned_at), memo: cellStr(rp.memo), created: cellStr(rp.created_at),
+        start: cellStr(rp.start_date), end: cellStr(rp.end_date) };
       pendingAll.push(pv);
       if (pv.status === '배정대기') {
         if (!pendingByMember[pv.memberId]) pendingByMember[pv.memberId] = [];
@@ -869,7 +870,7 @@
       case 'dayAttendance': return rpc('gm_day_attendance', { p_pin: pin, p_member_id: args[0], p_date: args[1] || '' });
       case 'addAdminAttendance': return rpc('gm_add_admin_attendance', { p_pin: pin, p_member_id: args[0], p_membership_id: args[1], p_date: args[2] || '', p_time: args[3] === undefined || args[3] === null ? '' : String(args[3]) });
       case 'deleteAttendance': return rpc('gm_delete_attendance', { p_pin: args[1], p_row: String(args[0]) });
-      case 'assignLocker': return rpc('gm_assign_locker', { p_pin: pin, p_locker_no: String(args[0]), p_member_id: args[1], p_months: String(args[2] === undefined || args[2] === null ? '1' : args[2]), p_memo: args[3] === undefined || args[3] === null ? null : String(args[3]), p_locker_pin: args[4] === undefined || args[4] === null ? null : String(args[4]), p_pay: args[5] || {}, p_pending_id: args[6] === undefined || args[6] === null || args[6] === '' ? null : String(args[6]) });
+      case 'assignLocker': return rpc('gm_assign_locker', { p_pin: pin, p_locker_no: String(args[0]), p_member_id: args[1], p_months: String(args[2] === undefined || args[2] === null ? '1' : args[2]), p_memo: args[3] === undefined || args[3] === null ? null : String(args[3]), p_locker_pin: args[4] === undefined || args[4] === null ? null : String(args[4]), p_pay: args[5] || {}, p_pending_id: args[6] === undefined || args[6] === null || args[6] === '' ? null : String(args[6]), p_start_date: args[7] === undefined || args[7] === null || args[7] === '' ? null : String(args[7]) });
       case 'releaseLocker': return rpc('gm_release_locker', { p_pin: pin, p_no: String(args[0]) });
       case 'changeLocker': return rpc('gm_change_locker', { p_pin: pin, p_from: String(args[0]), p_to: String(args[1]), p_memo: args[2] === undefined || args[2] === null ? null : String(args[2]), p_locker_pin: args[3] === undefined || args[3] === null ? null : String(args[3]) });
       case 'checkoutVisitor': return rpc('gm_checkout_visitor', { p_pin: pin, p_at: args[0], p_member_id: args[1] });

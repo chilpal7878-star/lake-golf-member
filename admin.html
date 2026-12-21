@@ -1968,7 +1968,7 @@ var pends = (m && m.pendingLockers) ? m.pendingLockers : [];
 var out = '';
 for (var i = 0; i < pends.length; i++) {
 var pd = pends[i];
-out += '<span class="pbadge">락커 후지정 대기 ' + pd.months + '개월 (' + esc(pd.floor || '상단') + ')</span>' +
+out += '<span class="pbadge">락커 후지정 대기 ' + pd.months + '개월 (' + esc(pd.floor || '상단') + (pd.start && pd.end ? ' · ' + dotDate(pd.start) + ' ~ ' + dotDate(pd.end) : '') + ')</span>' +
 '<button class="pill blue" onclick="openLockerAssignFor(\'' + esc(m.id) + '\')">번호 배정 »</button> ';
 }
 return out;
@@ -2110,7 +2110,7 @@ esc(ls[i].group) + ' · ' + esc(dotDate(ls[i].start)) + ' ~ ' + esc(dotDate(ls[i
 for (var p = 0; p < pends.length; p++) {
 h += '<span class="lslot" style="border-color:#f0c36d;background:#fffaf0"><b>후지정 대기</b><span class="lkno">번호 미지정</span>' +
 '<span class="fl ' + (pends[p].floor === '하단' ? 'fl-dn' : 'fl-up') + '">' + esc(pends[p].floor || '상단') + '</span>' +
-pends[p].months + '개월 · ' + won(pends[p].amount) + ' 결제됨 ' +
+pends[p].months + '개월' + (pends[p].start && pends[p].end ? ' · ' + esc(dotDate(pends[p].start)) + ' ~ ' + esc(dotDate(pends[p].end)) : '') + ' · ' + won(pends[p].amount) + ' 결제됨 ' +
 '<button class="pill blue" onclick="openLockerAssignFor(\'' + esc(m.id) + '\')">번호 배정</button></span>';
 }
 return h + '</div>';
@@ -2305,14 +2305,35 @@ if (s.kind === '판매') return '<span class="tag t-sell">판매</span>';
 if (isLessonName(s.product)) return '<span class="tag t-lesson">레슨</span>';
 return '<span class="tag t-class">수강</span>';
 }
+function lockerPeriodDates(s) {
+var t = String((s && s.period) || '').trim();
+if (t) {
+var parts = t.split('~');
+if (parts.length >= 2) {
+var a = parts[0].replace(/[^0-9]/g, ''), b = parts[1].replace(/[^0-9]/g, '');
+if (a.length >= 8 && b.length >= 8) return { start: a.substr(0, 8), end: b.substr(0, 8) };
+}
+}
+var pends = (state.data && state.data.pendingLockers) || [];
+for (var j = 0; j < pends.length; j++) {
+if (String(pends[j].saleId) === String(s.__row) && pends[j].start && pends[j].end) {
+var ps = String(pends[j].start).replace(/[^0-9]/g, ''), pe = String(pends[j].end).replace(/[^0-9]/g, '');
+if (ps.length >= 8 && pe.length >= 8) return { start: ps.substr(0, 8), end: pe.substr(0, 8) };
+}
+}
+return null;
+}
 function saleScope(m, s) {
 if (s.kind === '락커') {
 var ls = lockersOfMember(m);
+var memoNo = String(String(s.memo).replace(/[^0-9]/g, ''));
 for (var i = 0; i < ls.length; i++) {
-if (String(ls[i].no) === String(String(s.memo).replace(/[^0-9]/g, ''))) {
+if (String(ls[i].no) === memoNo) {
 return dotDate(ls[i].start) + ' ~ ' + dotDate(ls[i].end);
 }
 }
+var pd = lockerPeriodDates(s);
+if (pd) return dotDate(pd.start) + ' ~ ' + dotDate(pd.end);
 return '-';
 }
 for (var j = 0; j < m.memberships.length; j++) {
@@ -2363,6 +2384,11 @@ if (String(ls[i].no) !== no) continue;
 var le = parseDate(ls[i].end);
 if (le) return le.getTime() < today.getTime();
 return ls[i].state === '만료';
+}
+var lpd = lockerPeriodDates(s);
+if (lpd) {
+var pe = parseDate(lpd.end);
+if (pe) return pe.getTime() < today.getTime();
 }
 return false;
 }
@@ -2423,7 +2449,7 @@ function histSortValue(m, s, key) {
 if (key === 'date') return String(s.date || '') + ' ' + String(s.at || '');
 if (key === 'label') return String(s.label || '');
 var ms = saleMembership(m, s);
-if (key === 'scope') return ms ? (String(ms.start || '') + ' ' + String(ms.end || '')) : (s.kind === '락커' ? String(s.memo || '') : '');
+if (key === 'scope') return ms ? (String(ms.start || '') + ' ' + String(ms.end || '')) : (s.kind === '락커' ? (lockerPeriodDates(s) ? (lockerPeriodDates(s).start + ' ' + lockerPeriodDates(s).end) : String(s.memo || '')) : '');
 return '';
 }
 function histTable(m) {
@@ -2819,11 +2845,28 @@ var ms = saleMembership(m, s) || msOfSale(m, s);
 var msIsChild = isSplitChildMs(ms);
 var msUiLocked = !!(ms && (ms.status === '환불' || ms.status === '양도'));
 var canProd = !!ms && !msIsChild && !msUiLocked;
+var lkSale = !ms && s.kind === '락커';
+var lkStart = '', lkEnd = '', lkHasPend = false, lkMonths = 0;
+if (lkSale) {
+var memoNo = String(String(s.memo || '').replace(/[^0-9]/g, ''));
+var lks = lockersOfMember(m);
+for (var li = 0; li < lks.length; li++) if (String(lks[li].no) === memoNo) { lkStart = lks[li].start; lkEnd = lks[li].end; }
+var pendsAll = (state.data && state.data.pendingLockers) || [];
+for (var pi = 0; pi < pendsAll.length; pi++) {
+if (String(pendsAll[pi].saleId) !== String(rowNo)) continue;
+lkHasPend = true; lkMonths = Number(pendsAll[pi].months) || 0;
+if (!lkStart && pendsAll[pi].start) { lkStart = pendsAll[pi].start; lkEnd = pendsAll[pi].end; }
+}
+if (!lkStart) { var lpd2 = lockerPeriodDates(s); if (lpd2) { lkStart = lpd2.start; lkEnd = lpd2.end; } }
+if (!lkStart) lkStart = s.date;
+if (!lkEnd) lkEnd = priceEndDate(lkStart, lkMonths || 1);
+}
 var curPriceId = '';
 if (ms) { curPriceId = ms.priceId || ''; if (!curPriceId) { var fp = findPriceByName(ms.name); curPriceId = fp ? fp.id : ''; } }
 var curPr = findPrice(curPriceId);
 var curProdObj = curPr ? productOfPrice(curPr) : null;
 state.form = { mode: 'saleedit', saleRow: Number(rowNo), memberId: m.id, paymentMethod: method, withMs: !!ms, hasCounts: !!(ms && ms.sessionBased),
+  lockerSale: lkSale,
   saleEditPriceId: curPriceId, canChangeProd: canProd, saleEditMonths: ms ? (Number(ms.months) || 0) : 0,
   pickedSession: !!(ms && ms.sessionBased),
   saleEditOrigin: { priceId: curPriceId, name: ms ? ms.name : '', price: Number(s.amount) || 0, win: productWinText(curProdObj), sessionBased: !!(ms && ms.sessionBased) } };
@@ -2852,8 +2895,12 @@ h += '<div id="sxCountRow"' + (ms.sessionBased ? '' : ' style="display:none"') +
 '<div class="field"><label>잔여 횟수</label><input id="sxRemain" type="number" min="0" inputmode="numeric" value="' + esc(String(ms.remain)) + '"></div></div></div>';
 }
 h += '<div class="hint" id="sxLinkNote">' + esc(saleEditMsNote(ms)) + '</div>';
+} else if (lkSale) {
+h += '<div class="row2"><div class="field"><label>락커 시작일</label><input id="sxLkStart" type="date" value="' + esc(dateInputValue(lkStart)) + '"></div>' +
+'<div class="field"><label>락커 종료일</label><input id="sxLkEnd" type="date" value="' + esc(dateInputValue(lkEnd)) + '"></div></div>' +
+'<div class="hint" id="sxLinkNote">' + (lkHasPend ? '락커 후지정 기간과 결제내역 기간도 함께 바뀝니다.' : '락커 기간과 결제내역 기간이 함께 바뀝니다.') + '</div>';
 } else {
-h += '<div class="notebox">이 결제에 연결된 수강권이 없어 기간·횟수는 바꿀 수 없습니다. (락커 기간은 락커 변경에서 다룹니다.)</div>';
+h += '<div class="notebox">이 결제에 연결된 수강권이 없어 기간·횟수는 바꿀 수 없습니다.</div>';
 }
 h += '<div class="field"><label>메모</label><textarea id="sxMemo" rows="2">' + esc(s.memo) + '</textarea></div>';
 h += '<div class="modal-actions"><button onclick="cancelSaleEdit()">취소</button><button class="primary" onclick="submitSaleEdit()">저장</button></div>';
@@ -2926,6 +2973,12 @@ if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed)) { showTo
 if (ed < sd) { showToast('종료일이 시작일보다 빠릅니다.', true); return; }
 patch.startDate = sd;
 patch.endDate = ed;
+} else if (state.form.lockerSale) {
+var lsd = textOf('sxLkStart'), led = textOf('sxLkEnd');
+if (!/^\d{4}-\d{2}-\d{2}$/.test(lsd) || !/^\d{4}-\d{2}-\d{2}$/.test(led)) { showToast('락커 시작일·종료일을 정확히 입력해 주세요.', true); return; }
+if (led < lsd) { showToast('종료일이 시작일보다 빠릅니다.', true); return; }
+patch.startDate = lsd;
+patch.endDate = led;
 }
 var sendCounts = state.form.canChangeProd ? !!state.form.pickedSession : !!state.form.hasCounts;
 if (sendCounts) {
@@ -3471,19 +3524,42 @@ out += '<option value="' + opts[i] + '"' + (String(opts[i]) === String(sel) ? ' 
 return out;
 }
 function openLockerAssignFor(memberId) {
-var l = null;
-var ls = state.data ? state.data.lockers : [];
-for (var i = 0; i < ls.length; i++) if (ls[i].state === '빈락커') { l = ls[i]; break; }
-if (!l) { showToast('빈 락커가 없습니다.', true); return; }
-openLockerModal(l.no, memberId);
+var empties = emptyLockers();
+if (!empties.length) { showToast('빈 락커가 없습니다.', true); return; }
+openLockerModal(0, memberId);
+}
+function lockerPickOptions(selected) {
+var out = '<option value="">-- 빈 락커 선택 --</option>';
+var ls = emptyLockers();
+for (var i = 0; i < ls.length; i++) {
+out += '<option value="' + ls[i].no + '"' + (String(selected) === String(ls[i].no) ? ' selected' : '') + '>' +
+ls[i].no + '번 (' + esc(ls[i].group) + ' ' + esc(ls[i].zone) + '구역 · ' + esc(ls[i].floor) + ' · 월 ' + comma(ls[i].rate) + '원)</option>';
+}
+return out;
+}
+function onLockerPickChange() {
+var el = document.getElementById('lLockerNo');
+var no = Number(el ? el.value : 0) || 0;
+if (!state.form || state.form.mode !== 'locker') return;
+state.form.lockerNo = no;
+var l = no ? findLocker(no) : null;
+var t = document.getElementById('lTitle'), sub = document.getElementById('lSub');
+if (t) t.textContent = l ? (no + '번 락커') : '락커 번호 선택';
+if (sub) sub.innerHTML = l ? (esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · 월 ' + won(l.rate)) : '번호 배정 » — 빈 락커를 고르세요';
+refreshLockerPay();
 }
 function openLockerModal(no, presetMember) {
-var l = findLocker(no);
-if (!l) return;
-state.form = { mode: 'locker', lockerNo: Number(no), months: 1, paymentMethod: '카드', pendingId: '' };
-var html;
-if (l.state === '빈락커') {
-html = '<h2>' + no + '번 락커</h2><div class="sub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · 월 ' + won(l.rate) + '</div>' +
+var l = no ? findLocker(Number(no)) : null;
+if (no && !l) return;
+var pickMode = !no;
+if (pickMode && !emptyLockers().length) { showToast('빈 락커가 없습니다.', true); return; }
+if (pickMode || l.state === '빈락커') {
+state.form = { mode: 'locker', lockerNo: pickMode ? 0 : Number(no), pickLocker: pickMode, months: 1, paymentMethod: '카드', pendingId: '' };
+var head = pickMode
+? '<h2 id="lTitle">락커 번호 선택</h2><div class="sub" id="lSub">번호 배정 » — 빈 락커를 고르세요</div>'
+: '<h2 id="lTitle">' + no + '번 락커</h2><div class="sub" id="lSub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · 월 ' + won(l.rate) + '</div>';
+var html = head +
+(pickMode ? '<div class="field"><label>빈 락커</label><select id="lLockerNo" onchange="onLockerPickChange()">' + lockerPickOptions('') + '</select><div class="hint">빈 락커만 고를 수 있습니다. 번호를 고르면 요금이 여기에 반영됩니다.</div></div>' : '') +
 '<div class="field"><label>회원</label><select id="lMember" onchange="onLockerMemberChange()">' + memberOptions(presetMember || state.memberId) + '</select><div class="hint">한 회원은 락커 3칸까지 쓸 수 있습니다.</div><div id="lPendingBox"></div></div>' +
 '<div class="row2"><div class="field"><label>기간</label><select id="lMonths" onchange="refreshLockerPay()">' + monthOptions(1) + '</select></div>' +
 '<div class="field"><label>비밀번호</label><input id="lPin" type="text" inputmode="numeric" placeholder="4자리 (선택)"></div></div>' +
@@ -3492,8 +3568,12 @@ html = '<h2>' + no + '번 락커</h2><div class="sub">' + esc(l.group) + ' ' + e
 '<div id="lPaySplitBox"></div></div>' +
 '<div class="mline"><span>락커 요금</span><b id="lPayAmount"></b></div>' +
 '<div class="modal-actions"><button onclick="closeModal()">닫기</button><button class="primary" onclick="submitLockerAssign()">배정하기</button></div>';
-} else {
-html = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
+openModal(html);
+onLockerMemberChange();
+refreshLockerPay();
+return;
+}
+var html2 = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
 '<div class="sub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · ' + esc(l.start) + ' ~ ' + esc(l.end) + (l.daysLeft !== null ? (l.daysLeft < 0 ? ' (만료일 지남)' : ' (D-' + l.daysLeft + ')') : '') + ' · ' + (l.state === '만료' ? '<b style="color:#b91c1c">만료</b>' : esc(l.state)) + '</div>' +
 '<div class="mline"><span>회원번호</span><b>' + esc(l.memberNo) + '</b></div>' +
 '<div class="mline"><span>메모</span><b>' + (l.memo ? esc(l.memo) : '-') + '</b></div>' +
@@ -3506,10 +3586,12 @@ html = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
 '<button class="warn" onclick="submitLockerRelease()">반납</button>' +
 '<button class="pick" onclick="openLockerChangeModal(' + no + ')">락커 변경</button>' +
 '<button class="primary" onclick="submitLockerAssign()">연장·저장</button></div>';
-}
-openModal(html);
+openModal(html2);
 onLockerMemberChange();
 refreshLockerPay();
+}
+function pendPeriodText(p) {
+return (p && p.start && p.end) ? (' · ' + dotDate(p.start) + ' ~ ' + dotDate(p.end)) : '';
 }
 function onLockerMemberChange() {
 if (!state.form || state.form.mode !== 'locker') return;
@@ -3521,13 +3603,13 @@ if (!pends.length) { box.innerHTML = ''; state.form.pendingId = ''; toggleLocker
 var h = '<div class="lkwarn" style="margin-top:6px"><label style="font-weight:800;cursor:pointer"><input type="checkbox" id="lUsePending" checked onchange="toggleLockerPending()"> 후지정 결제 건 사용 <span id="lPendingText">';
 if (pends.length === 1) {
 var p = pends[0];
-h += '(' + p.months + '개월 · ' + esc(p.floor || '상단') + ' 기준 · ' + won(p.amount) + ' 결제됨 · 추가결제 0원)';
+h += '(' + p.months + '개월 · ' + esc(p.floor || '상단') + ' 기준' + pendPeriodText(p) + ' · ' + won(p.amount) + ' 결제됨 · 추가결제 0원)';
 h += '</span></label><input type="hidden" id="lPendingSel" value="' + esc(p.id) + '">';
 } else {
 h += '</span></label><select id="lPendingSel" onchange="toggleLockerPending()">';
 for (var i = 0; i < pends.length; i++) {
 var q = pends[i];
-h += '<option value="' + esc(q.id) + '">' + q.months + '개월 · ' + esc(q.floor || '상단') + ' 기준 · ' + won(q.amount) + ' 결제됨</option>';
+h += '<option value="' + esc(q.id) + '">' + q.months + '개월 · ' + esc(q.floor || '상단') + ' 기준' + pendPeriodText(q) + ' · ' + won(q.amount) + ' 결제됨</option>';
 }
 h += '</select>';
 }
@@ -3557,23 +3639,34 @@ refreshLockerPay();
 }
 function refreshLockerPay() {
 var amtEl = document.getElementById('lPayAmount');
-var l = state.form ? findLocker(state.form.lockerNo) : null;
-var months = Number(textOf('lMonths') || 1) || 1;
 var pid = state.form && state.form.pendingId;
+var months = Number(textOf('lMonths') || 1) || 1;
 if (pid) {
 var p = null, list = (state.data && state.data.pendingLockers) || [];
 for (var i = 0; i < list.length; i++) if (list[i].id === pid) p = list[i];
-if (amtEl) amtEl.innerHTML = '후지정 결제 건 사용 — ' + (p ? p.months + '개월 (' + esc(p.floor || '상단') + ')' : '') + ' · 추가결제 <b>0원</b>';
+if (amtEl) amtEl.innerHTML = '후지정 결제 건 사용 — ' + (p ? p.months + '개월 (' + esc(p.floor || '상단') + ')' + pendPeriodText(p) : '') + ' · 추가결제 <b>0원</b>';
+syncSplitBox('lPay', 0);
+return;
+}
+var l = state.form ? findLocker(state.form.lockerNo) : null;
+if (!l) {
+if (amtEl) amtEl.textContent = '빈 락커를 선택하면 요금이 여기에 표시됩니다.';
 syncSplitBox('lPay', 0);
 return;
 }
 var total = lockerPayTotal();
-if (amtEl) amtEl.innerHTML = '월 ' + comma(l ? l.rate : 0) + '원 × ' + months + '개월 = ' + won(total);
+if (amtEl) amtEl.innerHTML = '월 ' + comma(l.rate) + '원 × ' + months + '개월 = ' + won(total);
 syncSplitBox('lPay', total);
 }
 function submitLockerAssign() {
 if (!state.form) return;
-var no = state.form.lockerNo;
+var no = Number(state.form.lockerNo) || 0;
+if (!no) {
+showToast('배정할 빈 락커 번호를 선택해 주세요.', true);
+var selEl = document.getElementById('lLockerNo');
+if (selEl) selEl.focus();
+return;
+}
 var memberId = textOf('lMember') || (findLocker(no) ? findLocker(no).memberId : '');
 var months = textOf('lMonths') || '1';
 var memo = textOf('lMemo');
@@ -5311,6 +5404,7 @@ var html = '<h2>신규 회원 등록</h2><div class="sub">상품을 누르면 �
 '<div class="row2"><div class="field"><label>락커</label><select id="fLocker" onchange="updateRegisterPreview()">' + freeLockerOptions('') + '</select></div>' +
 '<div class="field"><label>락커 기간</label><select id="fLockerMonths" onchange="updateRegisterPreview()">' + monthOptions(1) + '</select></div></div>' +
 '<div class="field" id="fLockerFloorBox" style="display:none"><label>락커 후지정 기준 층</label><select id="fLockerFloor" onchange="updateRegisterPreview()">' + floorOptionsHtml('상단') + '</select><div class="hint">번호는 나중에 빈 락커로 배정합니다. 결제는 고른 층의 월 요금 기준.</div></div>' +
+'<div class="field" id="fLockerStartBox" style="display:none"><label>락커 후지정 시작일</label><input id="fLockerStart" type="date" value="" onchange="updateRegisterPreview()"><div class="hint">비워 두면 결제일이 시작일입니다. 종료일 = 시작일 + 기간(개월×30−1일).</div></div>' +
 '<div class="field"><label>메모</label><input id="fMemo" type="text" placeholder="예: 오전 위주, 주말만 이용"></div>' +
 '<div id="fPreview" class="field"></div>' +
 '<div class="modal-actions"><button onclick="closeModal()">취소</button><button class="primary" onclick="submitRegister()">등록하기</button></div>';
@@ -5398,6 +5492,8 @@ var box = document.getElementById('fPreview');
 if (!box) return;
 var fbox = document.getElementById('fLockerFloorBox');
 if (fbox) fbox.style.display = (textOf('fLocker') === 'DEFERRED') ? '' : 'none';
+var fsbox = document.getElementById('fLockerStartBox');
+if (fsbox) fsbox.style.display = (textOf('fLocker') === 'DEFERRED') ? '' : 'none';
 var items = pickedMsItems();
 if (!items.length) { box.innerHTML = '<div class="mline"><span>상품</span><b>아직 담은 상품이 없습니다</b></div>'; syncSplitBox('fPay', registerTotal()); return; }
 var start = textOf('fStart') || todayStr();
@@ -5418,7 +5514,9 @@ var lm = Number(textOf('fLockerMonths')) || 1;
 if (lsel === 'DEFERRED') {
 var fl = textOf('fLockerFloor') || '상단';
 var rt = lockerRateOfFloor(fl);
-h += '<div class="mline"><span>락커 후지정</span><b>번호 미지정 · ' + fl + ' 기준 · ' + lm + '개월 · ' + won(rt * lm) + ' (번호 배정 시 추가결제 0원)</b></div>';
+var lstart = textOf('fLockerStart') || textOf('fPayDate') || start;
+var lend = priceEndDate(lstart, lm);
+h += '<div class="mline"><span>락커 후지정</span><b>번호 미지정 · ' + fl + ' 기준 · ' + dotDate(lstart) + ' ~ ' + dotDate(lend) + ' · ' + lm + '개월 · ' + won(rt * lm) + ' (번호 배정 시 추가결제 0원)</b></div>';
 } else {
 var lno = Number(lsel || 0);
 if (lno) {
@@ -5463,6 +5561,7 @@ cashAmount: sp.cashAmount,
 lockerNo: textOf('fLocker'),
 lockerMonths: textOf('fLockerMonths'),
 lockerFloor: textOf('fLockerFloor') || '상단',
+lockerStartDate: textOf('fLockerStart') || '',
 splitCombo: checkedOf('fSplit'),
 memo: textOf('fMemo')
 };
@@ -5524,11 +5623,12 @@ var html = '<h2>' + esc(m.name) + ' 통합결제</h2><div class="sub">상품을 
 '<div class="hint">‘종일 이용권 6개월+레슨10회’ 같은 결합상품을 플렉스짐처럼 <b>수강 1줄 + 0원 레슨권 1줄</b>로 나눕니다. 해제하면 예전처럼 1장으로 들어갑니다.</div></div>' +
 '<div class="row2"><div class="field"><label>시작일</label><input id="pStart" type="date" value="' + todayStr() + '" onchange="updatePaymentPreview()"></div>' +
 '<div class="field"><label>할인액</label><input id="pDiscount" type="text" inputmode="numeric" class="amtin" value="0" onchange="updatePaymentPreview()"></div></div>' +
-'<div class="row2"><div class="field"><label>결제일</label><input id="pPayDate" type="date" value="' + todayStr() + '"><div class="hint">밀린 결제는 과거 날짜로</div></div>' +
+'<div class="row2"><div class="field"><label>결제일</label><input id="pPayDate" type="date" value="' + todayStr() + '" onchange="updatePaymentPreview();updateLockerInfo()"><div class="hint">밀린 결제는 과거 날짜로</div></div>' +
 '<div class="field"><label>결제강사</label><select id="pPayTeacher">' + teacherOptions(m.teacher) + '</select></div></div>' +
 '<div class="field"><label>락커 추가</label>' +
 '<div class="row2"><div class="field"><label>비어 있는 락커</label><select id="pLocker" onchange="updateLockerInfo()">' + emptyLockerOptions('') + '</select></div>' +
 '<div class="field"><label>기간</label><select id="pLockerMonths" onchange="updateLockerInfo()">' + monthOptions(1) + '</select></div></div>' +
+'<div class="field" id="pLockerStartBox" style="display:none"><label>락커 후지정 시작일</label><input id="pLockerStart" type="date" value="" onchange="updateLockerInfo()"><div class="hint">비워 두면 결제일이 시작일입니다. 종료일 = 시작일 + 기간(개월×30−1일).</div></div>' +
 '<div class="row2"><div class="field"><label>비밀번호</label><input id="pLockerPin" type="text" inputmode="numeric" placeholder="4자리 (선택)"></div>' +
 '<div class="field"><label>메모</label><input id="pLockerMemo" type="text" placeholder="예: 8개월권 무료"></div></div>' +
 '<div class="hint" id="pLockerInfo"></div>' +
@@ -5561,14 +5661,18 @@ function updateLockerInfo() {
 var box = document.getElementById('pLockerInfo');
 if (!box) return;
 var sel = textOf('pLocker');
+var sb = document.getElementById('pLockerStartBox');
+if (sb) sb.style.display = (sel === 'DEFERRED') ? '' : 'none';
 var months = Number(textOf('pLockerMonths') || 1) || 1;
 if (sel === 'DEFERRED') {
 var fl = (state.form && state.form.lockerFloor) || '상단';
 var rate = lockerRateOfFloor(fl);
+var lstart = textOf('pLockerStart') || textOf('pPayDate') || textOf('pStart') || todayStr();
+var lend = priceEndDate(lstart, months);
 box.innerHTML = '락커 번호는 나중에 배정합니다. 기준 층: ' +
 '<button type="button" class="pill' + (fl === '상단' ? ' blue' : '') + '" onclick="setPendingLockerFloor(\'상단\')">상단 월 ' + comma(lockerRateOfFloor('상단')) + '원</button> ' +
 '<button type="button" class="pill' + (fl === '하단' ? ' blue' : '') + '" onclick="setPendingLockerFloor(\'하단\')">하단 월 ' + comma(lockerRateOfFloor('하단')) + '원</button>' +
-' → ' + months + '개월 <b>' + won(rate * months) + '</b> · 나중에 빈 락커로 번호 배정 (추가결제 0원)';
+' → ' + months + '개월 <b>' + won(rate * months) + '</b> · ' + dotDate(lstart) + ' ~ ' + dotDate(lend) + ' · 나중에 빈 락커로 번호 배정 (추가결제 0원)';
 return;
 }
 var no = Number(sel || 0);
@@ -5595,16 +5699,20 @@ var pendingN = (m && m.pendingLockers) ? m.pendingLockers.length : 0;
 if (m && m.lockers.length + pendingN + cartLockers + 1 > 3) { showToast('락커는 한 회원당 3칸까지입니다. (후지정 대기 포함)', true); return; }
 var fl = state.form.lockerFloor || '상단';
 var rate = lockerRateOfFloor(fl);
+var lstart = textOf('pLockerStart') || textOf('pPayDate') || textOf('pStart') || todayStr();
+var lend = priceEndDate(lstart, months);
 cart.push({
 type: 'locker', deferred: true, lockerNo: 0, months: months, floor: fl, group: '후지정', rate: rate, amount: rate * months,
+startDate: lstart, endDate: lend,
 pin: '', memo: textOf('pLockerMemo') || '', name: '락커 후지정 (' + months + '개월)'
 });
 state.form.cart = cart;
 var selLd = document.getElementById('pLocker'); if (selLd) selLd.value = '';
+var lsd = document.getElementById('pLockerStart'); if (lsd) lsd.value = '';
 var pinLd = document.getElementById('pLockerPin'); if (pinLd) pinLd.value = '';
 var memoLd = document.getElementById('pLockerMemo'); if (memoLd) memoLd.value = '';
 updateLockerInfo(); renderPaymentCart(); updatePaymentPreview();
-showToast('락커 후지정을 담았습니다. (' + fl + ' ' + months + '개월 · ' + won(rate * months) + ')');
+showToast('락커 후지정을 담았습니다. (' + fl + ' ' + months + '개월 · ' + dotDate(lstart) + ' ~ ' + dotDate(lend) + ' · ' + won(rate * months) + ')');
 return;
 }
 var no = Number(sel || 0);
@@ -5656,7 +5764,7 @@ var isDeferred = it.type === 'locker' && it.deferred;
 var tag = isMembership ? '<span class="tag t-ms">수강권</span>' : '<span class="tag t-lk">락커' + (isDeferred ? ' 후지정' : '') + '</span>';
 var label = isMembership ? esc(it.name) : (isDeferred ? ('락커 후지정 (' + it.months + '개월)') : (it.lockerNo + '번 락커'));
 var memo = isMembership ? ('<span class="cmemo"> · ' + it.months + '개월</span>')
-: (isDeferred ? ('<span class="cmemo"> · ' + esc(it.floor || '상단') + ' 기준 · 번호 미지정</span>')
+: (isDeferred ? ('<span class="cmemo"> · ' + esc(it.floor || '상단') + ' 기준 · 번호 미지정' + (it.startDate && it.endDate ? ' · ' + dotDate(it.startDate) + ' ~ ' + dotDate(it.endDate) : '') + '</span>')
 : ('<span class="cmemo"> · ' + esc(it.group || '') + ' ' + esc(it.floor || '') + ' · ' + it.months + '개월</span>'));
 var splitOnCart = checkedOf('pSplit');
 var cN = isMembership && splitOnCart ? priceComboSessions(findPrice(it.priceId)) : 0;
@@ -5687,7 +5795,14 @@ if (splitOn) comboN += priceComboSessions(findPrice(items[i].priceId));
 var start = textOf('pStart') || todayStr();
 var h = '';
 for (var j = 0; j < items.length; j++) {
-if (items[j].type === 'locker') continue;
+if (items[j].type === 'locker') {
+if (items[j].deferred) {
+var d0 = items[j].startDate || textOf('pStart') || todayStr();
+var d1 = items[j].endDate || priceEndDate(d0, items[j].months);
+h += '<div class="mline"><span>락커 후지정</span><b>' + esc(items[j].floor || '상단') + ' 기준 · ' + dotDate(d0) + ' ~ ' + dotDate(d1) + ' · ' + items[j].months + '개월</b></div>';
+}
+continue;
+}
 var pr = findPrice(items[j].priceId);
 if (!pr) continue;
 h += '<div class="mline"><span>' + esc(pr.name) + '</span><b>' + esc(start) + ' ~ ' + esc(priceEndDate(start, pr.months)) +
@@ -5729,7 +5844,7 @@ var payloadItems = [];
 for (var i = 0; i < items.length; i++) {
 var it = items[i];
 if (it.type === 'locker') {
-if (it.deferred) payloadItems.push({ type: 'locker', deferred: true, lockerNo: 0, months: it.months, floor: it.floor, pin: '', memo: it.memo });
+if (it.deferred) payloadItems.push({ type: 'locker', deferred: true, lockerNo: 0, months: it.months, floor: it.floor, pin: '', memo: it.memo, startDate: it.startDate || textOf('pPayDate') || textOf('pStart') || '' });
 else payloadItems.push({ type: 'locker', lockerNo: it.lockerNo, months: it.months, pin: it.pin, memo: it.memo });
 } else {
 payloadItems.push({ type: 'ms', priceId: it.priceId, startDate: it.startDate || textOf('pStart') });

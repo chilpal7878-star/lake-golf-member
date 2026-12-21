@@ -93,6 +93,14 @@ def ds(n):
     return (D + datetime.timedelta(days=n)).isoformat()
 
 
+def dot(s):
+    return '%s.%s.%s' % (s[:4], s[5:7], s[8:10])
+
+
+def dot_range(a, b):
+    return dot(a) + '~' + dot(b)
+
+
 # ───────────────────────────────────────────────────────────────────────────
 print('== 1. 분리·권한 ==')
 st, body = rest_get('gm_members?select=id')
@@ -285,10 +293,17 @@ ok('잔여>총 횟수 거부', bad.get('ok') is False and '클 수 없습니다'
 # 되돌리기: 22/22
 r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_l['id']), 'p_patch': {'total': 22, 'remain': 22, 'startDate': ds(0), 'endDate': ds(119)}})
 ok('횟수·기간 원복 ok', r.get('ok') is True and r['membership']['remain'] == 22, r)
-# (d) 연결 수강권 없는 결제(락커) 기간 수정 거부, 결제 정보 수정은 가능
+# (d) 연결 수강권 없는 결제(락커)도 기간 수정 가능 (v10.28: 락커 기간 = 결제일/시작일)
 sale_lk = next(x for x in d['sales_all_top'] if x['member_id'] == TM and x['kind'] == '락커')
-bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'startDate': ds(0)}})
-ok('락커 결제 기간 수정 거부', bad.get('ok') is False and '연결된 수강권이 없어' in bad.get('message', ''), bad)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'startDate': ds(-3), 'endDate': ds(80)}})
+d2 = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+la2 = next(x for x in d2['locker_assign'] if x['locker_no'] == 1 and x['member_id'] == TM and x['status'] == '사용')
+sale_lk_row = next(x for x in d2['sales_all_top'] if x['id'] == sale_lk['id'])
+ok('락커 결제 기간 수정 ok — 락커 배정 기간·매출 period 반영', r.get('ok') is True and la2['start_date'] == ds(-3) and la2['end_date'] == ds(80) and sale_lk_row.get('period') == dot_range(ds(-3), ds(80)), (r, la2, sale_lk_row.get('period')))
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'total': 5}})
+ok('락커 결제 횟수 수정 거부', bad.get('ok') is False and '락커 결제는' in bad.get('message', ''), bad)
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'startDate': ds(0), 'endDate': ds(59)}})
+ok('락커 기간 원복 ok', r.get('ok') is True and r['sale'].get('period') == dot_range(ds(0), ds(59)), r)
 r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(sale_lk['id']), 'p_patch': {'memo': '락커 메모 수정', 'method': '현금', 'amount': 20000, 'discount': 0, 'cardAmount': 0, 'cashAmount': 20000, 'unpaid': 0}})
 ok('락커 결제 정보 수정 ok(현금)', r.get('ok') is True and r['sale']['method'] == '현금' and r['sale']['cashAmount'] == 20000 and r['sale']['memo'] == '락커 메모 수정', r)
 
@@ -395,8 +410,9 @@ TM_DEF = r.get('memberId'); PD1 = (r.get('pendingLockers') or [{}])[0].get('id')
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 pend = next((x for x in d.get('pending_lockers', []) if x['id'] == PD1), None)
 ok('후지정 행: 하단 2개월 · 30000원 · 배정대기 · sale_id 연결', pend and pend['member_id'] == TM_DEF and pend['floor'] == '하단' and pend['months'] == 2 and float(pend['amount']) == 30000 and pend['status'] == '배정대기' and pend['assigned_locker_no'] == 0 and pend['sale_id'] > 0, pend)
+ok('후지정 행 기간: 시작일=신청 시작일(오늘) · 종료일=+59일', pend and pend.get('start_date') == TODAY and pend.get('end_date') == ds(59), pend)
 sale_def = next((x for x in d['sales_all_top'] if x['id'] == (pend or {}).get('sale_id')), None)
-ok('매출: 락커 · 락커 후지정 (2개월) · 30000 카드 · 후지정 메모', sale_def and sale_def['kind'] == '락커' and sale_def['membership_name'] == '락커 후지정 (2개월)' and float(sale_def['amount']) == 30000 and sale_def['method'] == '카드' and '후지정' in sale_def['memo'] and sale_def['cancel_at'] == '', sale_def)
+ok('매출: 락커 · 락커 후지정 (2개월) · 30000 카드 · 후지정 메모 · period', sale_def and sale_def['kind'] == '락커' and sale_def['membership_name'] == '락커 후지정 (2개월)' and float(sale_def['amount']) == 30000 and sale_def['method'] == '카드' and '후지정' in sale_def['memo'] and sale_def['cancel_at'] == '' and sale_def.get('period') == dot_range(TODAY, ds(59)), sale_def)
 ok('후지정만으로는 락커 배정 없음', all(x['member_id'] != TM_DEF for x in d['locker_assign']))
 ok('회원 뷰(register 응답)에 pendingLockers 노출', len((r.get('member') or {}).get('pendingLockers') or []) == 1)
 _used_now = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
@@ -440,6 +456,67 @@ r = rpc('gm_delete_member', {'p_pin': PIN, 'p_id': TM_DEF})
 ok('후지정 회원 삭제 ok', r.get('ok') is True, r)
 d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
 ok('회원 삭제 시 후지정 행 연쇄 삭제 · 락커 반납', all(x['member_id'] != TM_DEF for x in d['pending_lockers']) and all(x['member_id'] != TM_DEF or x['status'] != '사용' for x in d['locker_assign']))
+
+print('== 6c. v10.28 락커 후지정 기간 설정(결제일=시작일) · 배정 시 기간 승계 · 결제 상세 수정 ==')
+# (1) 신규회원등록: 후지정 시작일을 비우면 결제일이 시작일
+r = rpc('gm_register_member', {'p_pin': PIN, 'p_payload': {
+    'name': '후지정기간', 'phone': '010-4545-6767', 'gender': '남', 'teacher': '최서인프로', 'group': '정기회원',
+    'items': [{'priceId': 'PR018'}], 'startDate': TODAY, 'payDate': ds(-2),
+    'paymentMethod': '카드', 'splitCombo': False, 'memo': 'v1028 후지정 기간',
+    'lockerNo': 'DEFERRED', 'lockerMonths': '2', 'lockerFloor': '상단', 'lockerStartDate': ''}})
+ok('후지정(시작일 비움) 등록 ok', r.get('ok') is True and len(r.get('pendingLockers') or []) == 1, r)
+TMD = r.get('memberId'); PDA = (r.get('pendingLockers') or [{}])[0].get('id')
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+pa = next(x for x in d['pending_lockers'] if x['id'] == PDA)
+ok('시작일 비우면 결제일(-2일)이 시작일 · 종료일 = 시작일+59일', pa.get('start_date') == ds(-2) and pa.get('end_date') == ds(57), pa)
+sa = next(x for x in d['sales_all_top'] if x['id'] == pa['sale_id'])
+ok('후지정 매출 period = 시작일~종료일', sa.get('period') == dot_range(ds(-2), ds(57)), sa.get('period'))
+# (2) 결제 상세 수정: 후지정 기간 변경 → pending start/end·매출 period 동기화
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(pa['sale_id']), 'p_patch': {'startDate': ds(-1), 'endDate': ds(70)}})
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+pa2 = next(x for x in d['pending_lockers'] if x['id'] == PDA); sa2 = next(x for x in d['sales_all_top'] if x['id'] == pa['sale_id'])
+ok('후지정 결제 상세 기간 수정 → pending·매출 period 동기화', r.get('ok') is True and pa2['start_date'] == ds(-1) and pa2['end_date'] == ds(70) and sa2.get('period') == dot_range(ds(-1), ds(70)), (r, pa2, sa2.get('period')))
+bad = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(pa['sale_id']), 'p_patch': {'startDate': ds(10), 'endDate': ds(5)}})
+ok('후지정 기간 종료일<시작일 거부', bad.get('ok') is False and '빠릅니다' in bad.get('message', ''), bad)
+# (3) 번호 배정(0원): 저장된 후지정 기간을 그대로 승계
+_used2 = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
+FREE_D2A = next(str(n) for n in range(40, 229) if n not in _used2)
+r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_D2A, 'p_member_id': TMD, 'p_months': '1', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': PDA})
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+la_d = next(x for x in d['locker_assign'] if x['locker_no'] == int(FREE_D2A) and x['status'] == '사용')
+ok('배정 시 후지정 기간 그대로 (시작 -1일 · 종료 +70일 · 추가결제 0)', r.get('ok') is True and r.get('amount') == 0 and la_d['start_date'] == ds(-1) and la_d['end_date'] == ds(70) and r.get('end') == ds(70), (r, la_d))
+# (4) 회원통합결제: 시작일 지정 → 그 시작일 기준 종료일
+r = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TMD, 'p_payload': {
+    'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '하단', 'startDate': ds(-9)}],
+    'payDate': ds(-1), 'paymentMethod': '현금', 'splitCombo': False, 'memo': 'v1028 후지정2'}})
+PDB = (r.get('pendingLockers') or [{}])[0].get('id')
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+pb = next(x for x in d['pending_lockers'] if x['id'] == PDB); sb = next(x for x in d['sales_all_top'] if x['id'] == pb['sale_id'])
+ok('통합결제 후지정: 지정 시작일(-9일)~+29일 · 매출 period', pb.get('start_date') == ds(-9) and pb.get('end_date') == ds(20) and sb.get('period') == dot_range(ds(-9), ds(20)), (pb, sb.get('period')))
+# (5) 배정 시 시작일 이어쓰기(p_start_date) → 그 시작일로 재계산
+_used3 = set(x['locker_no'] for x in d['locker_assign'] if x.get('status') == '사용')
+FREE_D2B = next(str(n) for n in range(40, 229) if n not in _used3)
+r = rpc('gm_assign_locker', {'p_pin': PIN, 'p_locker_no': FREE_D2B, 'p_member_id': TMD, 'p_months': '1', 'p_memo': '', 'p_locker_pin': '', 'p_pay': {}, 'p_pending_id': PDB, 'p_start_date': ds(10)})
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+nb = next(x for x in d['locker_assign'] if x['locker_no'] == int(FREE_D2B) and x['status'] == '사용')
+pb2 = next(x for x in d['pending_lockers'] if x['id'] == PDB); sb2 = next(x for x in d['sales_all_top'] if x['id'] == pb['sale_id'])
+ok('배정 시 시작일 지정(+10일) → 종료일 +39일 · pending·매출 period 반영', r.get('ok') is True and nb['start_date'] == ds(10) and nb['end_date'] == ds(39) and pb2.get('start_date') == ds(10) and pb2.get('end_date') == ds(39) and sb2.get('period') == dot_range(ds(10), ds(39)), (r, nb, pb2))
+# (6) 배정 후 결제 상세에서 기간 변경 → 완료된 pending·락커 배정·매출 period 모두 동기화
+r = rpc('gm_update_payment_detail', {'p_pin': PIN, 'p_row': str(pa['sale_id']), 'p_patch': {'startDate': ds(0), 'endDate': ds(29)}})
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+la_d2 = next(x for x in d['locker_assign'] if x['locker_no'] == int(FREE_D2A) and x['status'] == '사용')
+pa3 = next(x for x in d['pending_lockers'] if x['id'] == PDA); sa3 = next(x for x in d['sales_all_top'] if x['id'] == pa['sale_id'])
+ok('배정완료 후 결제 상세 기간 수정 → 락커 배정·pending·매출 period 동기화', r.get('ok') is True and la_d2['start_date'] == ds(0) and la_d2['end_date'] == ds(29) and pa3['end_date'] == ds(29) and sa3.get('period') == dot_range(ds(0), ds(29)), (r, la_d2, pa3))
+# (7) 회원통합결제에서 결제일만 주고 시작일을 안 주면 결제일이 시작일
+r = rpc('gm_add_membership', {'p_pin': PIN, 'p_member_id': TMD, 'p_payload': {
+    'items': [{'type': 'locker', 'deferred': True, 'lockerNo': 0, 'months': 1, 'floor': '상단'}],
+    'payDate': ds(-5), 'paymentMethod': '카드', 'splitCombo': False}})
+PDC = (r.get('pendingLockers') or [{}])[0].get('id')
+d = rpc('gm_get_admin_data', {'p_pin': PIN, 'p_month': ''})
+pc = next(x for x in d['pending_lockers'] if x['id'] == PDC)
+ok('통합결제 시작일 없음 → 결제일(-5일)이 시작일 · 종료일 +24일', r.get('ok') is True and pc.get('start_date') == ds(-5) and pc.get('end_date') == ds(24), (r, pc))
+r = rpc('gm_delete_member', {'p_pin': PIN, 'p_id': TMD})
+ok('후지정 기간 테스트 회원 삭제 ok', r.get('ok') is True, r)
 
 print('== 7. 수강권 연장(상품 재등록)·일수 연장 ==')
 r = rpc('gm_extend_membership', {'p_pin': PIN, 'p_id': MS_FIX, 'p_payload': {
