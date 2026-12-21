@@ -636,6 +636,7 @@ td .dow{font-size:11.5px;color:#9aa3b2;font-weight:700}
 .numgrid .otime{font-size:12px;color:#6b7280;margin-top:1px}
 .numgrid th .t24hd{font-weight:500;font-size:11px;color:#6b7280;line-height:1.25}
 .numgrid input.t24{width:76px;min-width:68px;text-align:center;font-variant-numeric:tabular-nums;font-weight:800;letter-spacing:.2px}
+.numgrid input.t24::placeholder,#adTime::placeholder{color:#94a3b8;opacity:.7;-webkit-text-fill-color:#94a3b8;font-weight:500}
 input.t24.bad{border-color:#d92d20;background:#fff5f5;box-shadow:0 0 0 2px #fde2e1}
 .dt tr.cxrow td{color:#98a1b0}
 .amt-cx{text-decoration:line-through;color:#b42318;font-weight:700}
@@ -2787,8 +2788,8 @@ h += '<tr>' +
 '<td class="no">' + (i + 1) + (s ? '<div class="nres">' + badge(s.result) + '</div>' : '') + '</td>' +
 '<td><span class="lnt">' + esc(teacher || '미지정') + (fromMember && teacher ? '<span class="lntd">담당강사</span>' : '') + '</span></td>' +
 '<td><input id="ln_d_' + i + '" type="date" value="' + esc(s ? dateInputValue(s.date) : '') + '"></td>' +
-'<td><input id="ln_p_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="14:00" autocomplete="off" value="' + esc(s ? (s.plan || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></td>' +
-'<td><input id="ln_v_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="14:00" autocomplete="off" value="' + esc(s ? (s.inTime || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)">' +
+'<td><input id="ln_p_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="--:--" autocomplete="off" value="' + esc(s ? (s.plan || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></td>' +
+'<td><input id="ln_v_' + i + '" type="text" inputmode="numeric" maxlength="5" class="t24" placeholder="--:--" autocomplete="off" value="' + esc(s ? (s.inTime || '') : '') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)">' +
 (s && s.outTime ? '<div class="otime">퇴실 ' + esc(s.outTime) + '</div>' : '') + '</td>' +
 '<td><input id="ln_m_' + i + '" type="text" maxlength="200" list="lnMemoList" value="' + esc(s ? (s.memo || '') : '') + '"></td>' +
 '<td class="act">' + (s ? '<button class="small" onclick="deleteAttendanceRow(' + s.row + ',1)">삭제</button>' : '-') + '</td>' +
@@ -2898,7 +2899,7 @@ h += '</div>';
 if (d <= today) {
 h += '<div class="addatt"><b style="font-size:13.5px">관리자 출석 추가</b>' +
 '<div class="row2"><div class="field"><label>수강권</label><select id="adMs">' + (msOpts || '<option value="">수강권 없음</option>') + '</select></div>' +
-'<div class="field"><label>입실 시각 (24시간, 선택)</label><input id="adTime" type="text" inputmode="numeric" maxlength="5" placeholder="' + (esc(String(res.today || today)) === esc(d) ? '비우면 10:00 · 예 14:00' : '예 14:00') + '" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></div></div>' +
+'<div class="field"><label>입실 시각 (24시간, 선택 · 비우면 10:00)</label><input id="adTime" type="text" inputmode="numeric" maxlength="5" placeholder="--:--" oninput="t24Input(this)" onchange="fmtTime24Field(this)" onblur="fmtTime24Field(this)" onkeydown="t24Key(event,this)"></div></div>' +
 '<div class="hint" style="font-size:13px;color:#6b7280;margin:2px 0 6px">레슨권·횟수권은 이 화면에서 <b>횟수를 차감하지 않습니다</b>. 횟수는 파란 <b>[개인예약]</b> 회차 창에서 레슨일을 넣어 차감합니다.</div>' +
 '<button class="primary" onclick="submitAdminAtt()">이 날짜로 출석 추가</button></div>';
 } else {
