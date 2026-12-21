@@ -411,6 +411,10 @@ a{color:var(--blue);text-decoration:none}
 .panel{background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:9px 11px;margin-bottom:8px}
 .panel h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:7px}
 .prodgroup td{background:#f8fafc;font-weight:800;color:#334155}
+.prodgroup .prodtitle{font-size:15.5px;font-weight:800;color:#b42318;letter-spacing:-.2px}
+.prodgroup .prodstate{font-weight:600;font-size:13px;color:#64748b}
+.delbtn{color:#b42318;border-color:#f5c2be;background:#fff6f5;font-weight:700}
+.delbtn:hover{background:#fde2e1;border-color:#f08a80}
 .setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
 .field{display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
 .field label{font-size:13px;font-weight:700;color:#374151}
@@ -895,7 +899,7 @@ input.t24.bad{border-color:#d92d20;background:#fff5f5;box-shadow:0 0 0 2px #fde2
 </h3>
 <div class="tablewrap">
 <table class="dt">
-<thead><tr><th>수강명</th><th>분류</th><th>기간</th><th>횟수</th><th>출석 제한</th><th class="right">금액</th><th>상태</th><th></th></tr></thead>
+<thead><tr><th>수강명</th><th>기간</th><th>횟수</th><th>출석 제한</th><th class="right">금액</th><th>상태</th><th></th></tr></thead>
 <tbody id="productRows"></tbody>
 </table>
 </div>
@@ -3785,24 +3789,25 @@ var ps = state.data.products;
 var html = '';
 for (var i = 0; i < ps.length; i++) {
 var p = ps[i];
-html += '<tr class="prodgroup"><td colspan="8">' + esc(p.top) + ' &gt; ' + esc(p.sub) + ' · ' + esc(p.name) +
-' <span style="font-weight:600;color:#64748b">(' + (p.active ? '판매중' : '판매중지') + ')</span>' +
+html += '<tr class="prodgroup"><td colspan="7"><b class="prodtitle">' + esc(p.name) + '</b>' +
+' <span class="prodstate">(' + (p.active ? '판매중' : '판매중지') + ')</span>' +
 ' <button class="small" onclick="openProductModal(\'' + esc(p.id) + '\')">상품수정</button>' +
 ' <button class="small" onclick="openPriceModal(\'\',\'' + esc(p.id) + '\')">+ 가격행</button>' +
-' <button class="small" onclick="toggleProduct(\'' + esc(p.id) + '\',' + (p.active ? 'false' : 'true') + ')">' + (p.active ? '판매중지' : '판매재개') + '</button></td></tr>';
+' <button class="small" onclick="toggleProduct(\'' + esc(p.id) + '\',' + (p.active ? 'false' : 'true') + ')">' + (p.active ? '판매중지' : '판매재개') + '</button>' +
+' <button class="small delbtn" onclick="openDeleteProductModal(\'' + esc(p.id) + '\')">삭제</button></td></tr>';
 if (!p.prices.length) {
-html += '<tr class="prow"><td colspan="8" class="empty">가격행이 없습니다.</td></tr>';
+html += '<tr class="prow"><td colspan="7" class="empty">가격행이 없습니다.</td></tr>';
 }
 for (var j = 0; j < p.prices.length; j++) {
 var pr = p.prices[j];
 html += '<tr class="prow"><td><b>' + esc(pr.name) + '</b></td>' +
-'<td>' + esc(p.sub) + '</td>' +
 '<td>' + pr.months + '개월</td>' +
 '<td>' + (pr.sessions ? pr.sessions + '회' : '-') + '</td>' +
 '<td>' + (p.windowStart ? esc((p.windowKind ? p.windowKind + ' ' : '') + p.windowStart + '~' + p.windowEnd) : '종일') + ' / 1일 ' + p.dailyLimit + '회</td>' +
 '<td class="num">' + won(pr.price) + '</td>' +
 '<td>' + (p.active ? '<span class="badge b-유효">판매중</span>' : '<span class="badge b-만료">판매중지</span>') + '</td>' +
-'<td class="right"><button class="small" onclick="openPriceModal(\'' + esc(pr.id) + '\',\'' + esc(p.id) + '\')">수정</button></td></tr>';
+'<td class="right"><button class="small" onclick="openPriceModal(\'' + esc(pr.id) + '\',\'' + esc(p.id) + '\')">수정</button> ' +
+'<button class="small delbtn" onclick="openDeletePriceModal(\'' + esc(pr.id) + '\',\'' + esc(p.id) + '\')">삭제</button></td></tr>';
 }
 }
 setHtml('productRows', html);
@@ -3815,10 +3820,8 @@ return null;
 function openProductModal(id) {
 var p = id ? currentProduct(id) : null;
 state.form = { mode: 'product', productId: id || '' };
-var html = '<h2>' + (p ? '상품 수정' : '상품 추가') + '</h2><div class="sub">수강분류는 LPGA &gt; GDR 두 단계입니다.</div>' +
+var html = '<h2>' + (p ? '상품 수정' : '상품 추가') + '</h2>' +
 '<div class="field"><label>상품명</label><input id="pName" type="text" value="' + esc(p ? p.name : '') + '" placeholder="예: 레슨권"></div>' +
-'<div class="row2"><div class="field"><label>상위 분류</label><input id="pTop" type="text" value="' + esc(p ? p.top : 'LPGA') + '"></div>' +
-'<div class="field"><label>하위 분류</label><input id="pSub" type="text" value="' + esc(p ? p.sub : 'GDR') + '"></div></div>' +
 '<div class="row2"><div class="field"><label>출석 시작</label><input id="pWindowS" type="text" value="' + esc(p ? p.windowStart : '') + '" placeholder="07:00 (비우면 종일)"></div>' +
 '<div class="field"><label>출석 종료</label><input id="pWindowE" type="text" value="' + esc(p ? p.windowEnd : '') + '" placeholder="15:00"></div></div>' +
 '<div class="hint" style="margin-top:2px">오전권은 <b>07:00~15:00</b>, 종일권은 <b>07:00~23:00</b>을 넣으면 회원 등록·키오스크가 그 이름으로 안내합니다.</div>' +
@@ -3829,11 +3832,12 @@ var html = '<h2>' + (p ? '상품 수정' : '상품 추가') + '</h2><div class="
 openModal(html);
 }
 function submitProduct() {
+var cur = (state.form && state.form.productId) ? currentProduct(state.form.productId) : null;
 var payload = {
 id: (state.form && state.form.productId) || '',
 name: textOf('pName'),
-top: textOf('pTop'),
-sub: textOf('pSub'),
+top: (cur && cur.top) ? cur.top : 'LPGA',
+sub: (cur && cur.sub) ? cur.sub : 'GDR',
 windowStart: textOf('pWindowS'),
 windowEnd: textOf('pWindowE'),
 dailyLimit: textOf('pDaily'),
@@ -3846,6 +3850,62 @@ setBusy(false);
 if (!res || !res.ok) { showToast((res && res.message) || '저장하지 못했습니다.', true); return; }
 closeModal(); showToast(res.message); loadAll();
 }, function (msg) { setBusy(false); showToast('저장 실패: ' + msg, true); });
+}
+function openDeletePriceModal(priceId, productId) {
+var pr = findPrice(priceId);
+if (!pr) { showToast('가격행을 찾을 수 없습니다.', true); return; }
+var p = currentProduct(pr.productId || productId);
+state.form = { mode: 'deleteprice', priceId: priceId };
+var used = 0, i;
+var mss = state.data ? state.data.memberships : [];
+for (i = 0; i < mss.length; i++) if (String(mss[i].priceId) === String(priceId)) used++;
+var h = '<h2>가격행 삭제</h2><div class="sub">' + esc(pr.name) + (p ? ' · ' + esc(p.name) : '') + ' · ' + won(pr.price) + '</div>' +
+'<div class="notebox"><b>확인하세요</b><br>' +
+'· 이 가격행은 상품 목록·신규회원등록·회원통합결제에서 더 이상 고를 수 없습니다.<br>' +
+'· 이미 등록된 수강권·매출 기록은 그대로 남습니다.' +
+(used ? '<br>· 이 가격행으로 등록된 수강권이 <b>' + used + '건</b> 있습니다(기록은 유지).' : '') + '</div>' +
+'<div class="field"><label>관리자 비밀번호</label><input id="delPricePin" type="password" inputmode="numeric" maxlength="4" placeholder="4자리 비밀번호"><div class="hint">가격행 삭제는 관리자 비밀번호(4자리)를 입력해야 처리됩니다.</div></div>' +
+'<div class="modal-actions"><button onclick="closeModal()">닫기</button><button class="warn" onclick="submitDeletePrice()">삭제</button></div>';
+openModal(h);
+}
+function submitDeletePrice() {
+if (!state.form || state.form.mode !== 'deleteprice') return;
+var id = state.form.priceId;
+var pin = textOf('delPricePin');
+if (String(pin).replace(/[^0-9]/g, '').length < 4) { showToast('관리자 비밀번호 4자리를 입력해 주세요.', true); return; }
+setBusy(true);
+callServer('deletePriceRow', [id, pin], function (res) {
+setBusy(false);
+if (!res || !res.ok) { showToast((res && res.message) || '삭제하지 못했습니다.', true); return; }
+closeModal(); showToast(res.message); loadAll();
+}, function (msg) { setBusy(false); showToast('삭제 실패: ' + msg, true); });
+}
+function openDeleteProductModal(productId) {
+var p = currentProduct(productId);
+if (!p) { showToast('상품을 찾을 수 없습니다.', true); return; }
+state.form = { mode: 'deleteproduct', productId: productId };
+var used = 0, i, mss = state.data ? state.data.memberships : [];
+for (i = 0; i < mss.length; i++) if (String(mss[i].productId) === String(productId)) used++;
+var h = '<h2>상품 삭제</h2><div class="sub">' + esc(p.name) + ' · 가격행 ' + p.prices.length + '개</div>' +
+'<div class="notebox"><b>확인하세요</b><br>' +
+'· 이 상품과 가격행 <b>' + p.prices.length + '개</b>가 함께 삭제됩니다.<br>' +
+'· 이미 등록된 수강권·매출 기록은 그대로 남습니다.' +
+(used ? '<br>· 이 상품으로 등록된 수강권이 <b>' + used + '건</b> 있습니다. 삭제하면 그 수강권의 입장시간 안내 같은 상품 연결이 끊깁니다.' : '') + '</div>' +
+'<div class="field"><label>관리자 비밀번호</label><input id="delProdPin" type="password" inputmode="numeric" maxlength="4" placeholder="4자리 비밀번호"><div class="hint">상품 삭제는 관리자 비밀번호(4자리)를 입력해야 처리됩니다.</div></div>' +
+'<div class="modal-actions"><button onclick="closeModal()">닫기</button><button class="warn" onclick="submitDeleteProduct()">삭제</button></div>';
+openModal(h);
+}
+function submitDeleteProduct() {
+if (!state.form || state.form.mode !== 'deleteproduct') return;
+var id = state.form.productId;
+var pin = textOf('delProdPin');
+if (String(pin).replace(/[^0-9]/g, '').length < 4) { showToast('관리자 비밀번호 4자리를 입력해 주세요.', true); return; }
+setBusy(true);
+callServer('deleteProduct', [id, pin], function (res) {
+setBusy(false);
+if (!res || !res.ok) { showToast((res && res.message) || '삭제하지 못했습니다.', true); return; }
+closeModal(); showToast(res.message); loadAll();
+}, function (msg) { setBusy(false); showToast('삭제 실패: ' + msg, true); });
 }
 function toggleProduct(id, active) {
 setBusy(true);
@@ -6690,6 +6750,10 @@ submitProduct: submitProduct,
 toggleProduct: toggleProduct,
 openPriceModal: openPriceModal,
 submitPriceRow: submitPriceRow,
+openDeletePriceModal: openDeletePriceModal,
+submitDeletePrice: submitDeletePrice,
+openDeleteProductModal: openDeleteProductModal,
+submitDeleteProduct: submitDeleteProduct,
 openCashModal: openCashModal,
 setCashKind: setCashKind,
 submitCash: submitCash,

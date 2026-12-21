@@ -867,6 +867,8 @@
       case 'saveProduct': return rpc('gm_save_product', { p_pin: pin, p_payload: args[0] || {} });
       case 'setProductActive': return rpc('gm_set_product_active', { p_pin: pin, p_id: args[0], p_active: !!args[1] });
       case 'savePriceRow': return rpc('gm_save_price_row', { p_pin: pin, p_payload: args[0] || {} });
+      case 'deletePriceRow': return rpc('gm_delete_price_row', { p_pin: args[1], p_id: args[0] });
+      case 'deleteProduct': return rpc('gm_delete_product', { p_pin: args[1], p_id: args[0] });
       case 'addCashEntry': return rpc('gm_add_cash_entry', { p_pin: pin, p_payload: args[0] || {} });
       case 'addTeacher': return rpc('gm_add_teacher', { p_pin: pin, p_name: args[0] || '' });
       case 'renameTeacher': return rpc('gm_rename_teacher', { p_pin: pin, p_old: args[0] || '', p_new: args[1] || '', p_sync: args[2] === undefined ? true : !!args[2] });

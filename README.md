@@ -49,9 +49,15 @@
 - 출석/레슨: `gm_add_admin_attendance` · `gm_delete_attendance`(PIN 확인, 잔여 복구) · `gm_save_lesson_rows` · `gm_adjust_remain` · `gm_checkout_visitor`
   - `gm_save_lesson_rows` 의 예약시간(`plan`)·방문시간(`visit`)은 **24시간 `HH:MM`**(00:00~23:59)으로 저장합니다. `1930`·`9:30` 같은 입력도 `19:30`·`09:30` 으로 정규화하고, `25:61`·`2460` 처럼 범위를 벗어난 시간은 거부합니다.
   - **v10.21**: 방문시간(`visit`)이 비어 있으면 예약시간(`plan`)을 복사하지 않고 `at` 을 날짜(`YYYY-MM-DD`)만으로 저장합니다 → 회차 창 `방문시간`은 `--:--`(빈칸)으로 표시됩니다. 회원이 실제로 출석(키오스크 `gm_kiosk_checkin` · 관리자 `gm_add_admin_attendance`, 오늘)하면 오늘의 `레슨예약` 행 중 방문시간이 비어 있는 행(`length(at) < 16`)에 실제 출석 시각을 자동으로 기록하고 처리결과를 `레슨`(출석완료)으로 바꿉니다(`gm_stamp_today_lessons`). 종일/주간 이용권만 출석해도 오늘 레슨이 함께 출석 처리되고, 키오스크 팝업 `오늘 레슨 예약` 도 `14:00 (최서인프로) · 출석완료` 로 표시됩니다.
-- 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
+- 상품/설정/강사/알림: `gm_save_product` · `gm_save_price_row` · `gm_set_product_active` · `gm_delete_price_row`(PIN 확인) · `gm_delete_product`(PIN 확인, 가격행 연쇄 삭제) · `gm_save_settings` · `gm_add_cash_entry` · `gm_add_teacher` · `gm_rename_teacher` · `gm_delete_teacher` · `gm_set_member_teacher` · `gm_assign_teacher` · `gm_mark_alerts_read` · `gm_batch_extend`
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
+
+### v10.24 표 칸 너비 고정 · 상품·가격행 삭제(PIN 1004) · 상품관리 정리
+
+- **표 칸 너비 고정**: 회원카드 `기본정보`(`.fgt`)와 하단 내역 표(`#histTable`, 6개 탭)를 `table-layout:fixed` + `<colgroup>` 으로 바꿔 **내용이 있든 없든 열 경계가 항상 같습니다**. `.fgt` 는 `th` 112px(모바일 92px) · 값 칸 두 개가 나머지 폭의 정확히 50%씩(대칭)이고 일반 행 높이는 36px 로 일정합니다. 내역 표는 탭별로 열 폭을 고정했습니다(전체결제내역: 번호 46 · 결제일 104 · 수강종목 23% · 상태 92 · 기간/횟수 auto · 결제금액 112 · 강사 96 · 설정 164px). 1180px 이하에서는 표 최소폭(전체 900 · 수강 720 · 레슨 420 · 락커 420px)으로 `.tablewrap` 안에서 가로 스크롤합니다.
+- **상품관리 `삭제` (관리자 비밀번호 1004)**: `gm_delete_price_row(p_pin, p_id)` · `gm_delete_product(p_pin, p_id)` RPC 추가 — PIN 확인 후 가격행 1개, 또는 상품과 그 가격행 전체를 삭제합니다(`gm_*` 테이블에 외래키가 없고 수강권·매출은 자기 행에 이름·금액·기간을 보관하므로 기존 기록은 그대로 남고 `usedMemberships` 건수를 함께 돌려줍니다). `상품관리` 탭의 가격행마다 `수정` 옆 `삭제`, 상품 헤더마다 `삭제` 버튼이 있고, 누르면 관리자 비밀번호(4자리) 입력 모달이 뜹니다. `app-core.js` `callAdmin` 에 `deletePriceRow` · `deleteProduct` 추가.
+- **상품관리 화면 정리**: 상품 헤더에서 `LPGA > GDR · ` 분류 접두어를 빼고 상품명(`레슨권`·`종일 이용권` 등)만 붉은 굵은 제목(`#b42318`, 15.5px)으로 표시합니다. 표의 `분류`(GDR) 열 제거(7열). `상품 추가/수정` 모달에서 `상위 분류`·`하위 분류` 입력과 안내문을 빼고, 저장할 때 기존 값(또는 기본 `LPGA`·`GDR`)을 그대로 보내 DB·RPC 호환을 유지합니다.
 
 ### v10.23 락커 후지정 결제 · 달력 공휴일 · 기본정보 표 정리
 

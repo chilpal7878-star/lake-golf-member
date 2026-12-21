@@ -1230,6 +1230,43 @@ begin
     'message', coalesce(p.name,'') || ' 상품을 ' || case when coalesce(p_active,false) then '판매' else '판매 중지' end || '로 바꿨습니다.');
 end $$;
 
+-- v10.24 상품·가격행 삭제 (관리자 비밀번호 확인) — gm_* 테이블에는 외래키가 없고 수강권·매출은
+-- 이름·금액·기간을 자기 행에 보관하므로, 참조 중인 가격행/상품을 지워도 이미 등록된 수강권·매출 기록은 그대로 남습니다.
+create or replace function public.gm_delete_price_row(p_pin text, p_id text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare cur public.gm_prices%rowtype; v_ms int := 0; v_sales int := 0;
+begin
+  if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
+  perform public.gm_lock();
+  select * into cur from public.gm_prices where id = coalesce(p_id, '');
+  if not found then return public.gm_fail('삭제할 가격행을 찾을 수 없습니다.'); end if;
+  select count(*) into v_ms from public.gm_memberships where price_id = cur.id;
+  select count(*) into v_sales from public.gm_sales where membership_name = cur.name and date >= '1900-01-01';
+  delete from public.gm_prices where id = cur.id;
+  return jsonb_build_object('ok', true,
+    'message', '가격행 「' || coalesce(cur.name,'') || '」을(를) 삭제했습니다.',
+    'deletedId', cur.id, 'usedMemberships', v_ms);
+end $$;
+
+create or replace function public.gm_delete_product(p_pin text, p_id text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare cur public.gm_products%rowtype; v_prices int := 0; v_ms int := 0;
+begin
+  if not public.gm_pin_ok(p_pin) then return public.gm_fail('관리자 비밀번호가 올바르지 않습니다.'); end if;
+  perform public.gm_lock();
+  select * into cur from public.gm_products where id = coalesce(p_id, '');
+  if not found then return public.gm_fail('삭제할 상품을 찾을 수 없습니다.'); end if;
+  select count(*) into v_ms from public.gm_memberships where product_id = cur.id;
+  delete from public.gm_prices where product_id = cur.id;
+  get diagnostics v_prices = row_count;
+  delete from public.gm_products where id = cur.id;
+  return jsonb_build_object('ok', true,
+    'message', '상품 「' || coalesce(cur.name,'') || '」과(와) 가격행 ' || v_prices || '개를 삭제했습니다.',
+    'deletedId', cur.id, 'deletedPrices', v_prices, 'usedMemberships', v_ms);
+end $$;
+
 -- ── 관리자: 수입지출 ─────────────────────────────────────────────────────────
 create or replace function public.gm_add_cash_entry(p_pin text, p_payload jsonb)
 returns jsonb
@@ -3901,6 +3938,8 @@ revoke all on function public.gm_day_attendance(text, text, text) from public, a
 revoke all on function public.gm_default_teacher() from public, anon, authenticated;
 revoke all on function public.gm_delete_attendance(text, text) from public, anon, authenticated;
 revoke all on function public.gm_delete_member(text, text) from public, anon, authenticated;
+revoke all on function public.gm_delete_price_row(text, text) from public, anon, authenticated;
+revoke all on function public.gm_delete_product(text, text) from public, anon, authenticated;
 revoke all on function public.gm_delete_teacher(text, text, text) from public, anon, authenticated;
 revoke all on function public.gm_diff_days(text, text) from public, anon, authenticated;
 revoke all on function public.gm_digits(text) from public, anon, authenticated;
@@ -4013,6 +4052,8 @@ grant execute on function public.gm_checkout_visitor(text, text, text) to anon, 
 grant execute on function public.gm_day_attendance(text, text, text) to anon, authenticated;
 grant execute on function public.gm_delete_attendance(text, text) to anon, authenticated;
 grant execute on function public.gm_delete_member(text, text) to anon, authenticated;
+grant execute on function public.gm_delete_price_row(text, text) to anon, authenticated;
+grant execute on function public.gm_delete_product(text, text) to anon, authenticated;
 grant execute on function public.gm_delete_teacher(text, text, text) to anon, authenticated;
 grant execute on function public.gm_export_all(text) to anon, authenticated;
 grant execute on function public.gm_extend_days(text, text, jsonb) to anon, authenticated;
