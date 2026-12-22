@@ -53,6 +53,14 @@
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
 
+### v10.31 락커 연장 요금 버그 수정 · 회원카드 `연장` 버튼
+
+- **사용 중 락커 모달(`openLockerModal`) 버그 수정**: 락커현황판에서 사용 중 락커를 열 때 `state.form`을 초기화하지 않아 `연장 요금`에 `빈 락커를 선택하면 요금이 여기에 표시됩니다.`가 뜨고 저장이 깨지던 문제를 고쳤습니다. 이제 `state.form = { mode:'locker', lockerNo, pickLocker:false, memberId, isExtend:true, months:1, paymentMethod:'카드', pendingId:'' }`로 초기화합니다.
+- **연장 요금 · 연장 후 종료일**: `연장 기간`을 바꾸면 `월 요금 × N개월 = 합계`와 `연장 후 종료일`(사용 중이면 기존 종료일 + N개월×30일, 만료면 오늘부터 N개월×30−1일 — `gm_assign_locker_row`와 같은 계산)이 바로 바뀝니다. `카드+현금` 분할·`미납`도 그대로 동작합니다.
+- **회원카드 → 기본정보 → `락커` 행 `연장` 버튼**: `변경` 옆에 `연장`(`openLockerExtendPicker()`)을 추가했습니다 — 락커 1칸이면 바로 연장 모달, 2~3칸이면 연장할 락커를 고르는 모달이 뜹니다.
+- **비밀번호 보존**: 연장 모달에는 비밀번호 칸이 없으므로 `submitLockerAssign`이 빈 문자열 대신 `null`을 보내 기존 락커 비밀번호를 덮어쓰지 않습니다(서버 `gm_assign_locker_row`는 `p_pin`이 null이면 기존 비밀번호 유지).
+- 서버 `gm_assign_locker`/`gm_assign_locker_row`는 변경 없음 — 연장 시 기존 종료일 다음 날부터 `개월×30`일 이어 붙이고 `gm_sales`에 `락커 <그룹> <층> <N>개월`·기간·금액·결제수단을 기록합니다.
+
 ### v10.30 락커 후지정 수강종목표기 — 일반 락커와 같은 `락커 골프 상단/하단 N개월`
 
 - **결제내역 `수강종목`에서 `후지정` 표기 제거**: 락커 후지정 결제도 일반 락커 결제와 같은 형식으로 **`락커 골프 <상단|하단> <N>개월`**(예: `락커 골프 하단 4개월`)로 저장·표시됩니다. `gm_pay_items_from` · `gm_write_pay_items`(신규등록·통합결제 모두)에서 `락커 후지정 (N개월)` 대신 이 이름을 쓰고, `gm_assign_locker`로 번호를 배정하면 매출 `수강명`도 실제 배정된 락커 기준(`락커 <그룹> <층> <N>개월`, 예: `락커 골프 하단 2개월`)으로 바뀝니다.

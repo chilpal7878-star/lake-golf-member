@@ -2036,7 +2036,7 @@ h += '<div class="mform">' +
 '<tr><th>포인트</th><td>' + comma(m.point) + ' P' +
 '<button class="pill" onclick="openPointHistory()">내역</button></td>' +
 '<th>락커</th><td>' + esc(lockerNosText(m)) +
-(m.lockers.length ? '<button class="pill" onclick="openLockerChangePicker()">변경</button>' : '') +
+(m.lockers.length ? '<button class="pill" onclick="openLockerChangePicker()">변경</button><button class="pill blue" onclick="openLockerExtendPicker()">연장</button>' : '') +
 ((m.pendingLockers && m.pendingLockers.length) ? ' ' + pendingLockersInlineHtml(m) : '') + '</td></tr>' +
 '<tr><th>주소</th><td colspan="3">' + (m.address ? esc(m.address) + '<button class="pill" onclick="openMemberEdit(state.memberId)">변경</button>' : '<span class="muted">등록된 주소가 없습니다</span><button class="pill" onclick="openMemberEdit(state.memberId)">주소입력</button>') + '</td></tr>' +
 '<tr><th>메모</th><td colspan="3">' + memoBlockHtml(m) + '</td></tr>' +
@@ -3578,6 +3578,7 @@ onLockerMemberChange();
 refreshLockerPay();
 return;
 }
+state.form = { mode: 'locker', lockerNo: Number(no), pickLocker: false, memberId: l.memberId, isExtend: true, months: 1, paymentMethod: '카드', pendingId: '' };
 var html2 = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
 '<div class="sub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · ' + esc(l.start) + ' ~ ' + esc(l.end) + (l.daysLeft !== null ? (l.daysLeft < 0 ? ' (만료일 지남)' : ' (D-' + l.daysLeft + ')') : '') + ' · ' + (l.state === '만료' ? '<b style="color:#b91c1c">만료</b>' : esc(l.state)) + '</div>' +
 '<div class="mline"><span>회원번호</span><b>' + esc(l.memberNo) + '</b></div>' +
@@ -3587,6 +3588,7 @@ var html2 = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
 '<div class="field"><label>결제</label>' + paySegHtml('lPay', '카드') + '</div>' +
 '<div id="lPaySplitBox"></div>' +
 '<div class="mline"><span>연장 요금</span><b id="lPayAmount"></b></div>' +
+'<div class="mline"><span>연장 후 종료일</span><b id="lExtendEnd"></b></div>' +
 '<div class="modal-actions"><button onclick="closeModal()">닫기</button>' +
 '<button class="warn" onclick="submitLockerRelease()">반납</button>' +
 '<button class="pick" onclick="openLockerChangeModal(' + no + ')">락커 변경</button>' +
@@ -3644,6 +3646,8 @@ refreshLockerPay();
 }
 function refreshLockerPay() {
 var amtEl = document.getElementById('lPayAmount');
+var endEl = document.getElementById('lExtendEnd');
+if (endEl) endEl.innerHTML = '';
 var pid = state.form && state.form.pendingId;
 var months = Number(textOf('lMonths') || 1) || 1;
 if (pid) {
@@ -3661,6 +3665,12 @@ return;
 }
 var total = lockerPayTotal();
 if (amtEl) amtEl.innerHTML = '월 ' + comma(l.rate) + '원 × ' + months + '개월 = ' + won(total);
+if (endEl && state.form.isExtend) {
+var today = todayStr();
+var fromFuture = !!(l.end && l.end >= today);
+var newEnd = fromFuture ? addDaysUi(l.end, months * 30) : addDaysUi(today, months * 30 - 1);
+endEl.innerHTML = newEnd ? (dotDate(newEnd) + ' <small class="muted">(' + (fromFuture ? dotDate(l.end) + ' + ' + months + '개월' : '오늘부터 ' + months + '개월') + ')</small>') : '-';
+}
 syncSplitBox('lPay', total);
 }
 function submitLockerAssign() {
@@ -3672,10 +3682,11 @@ var selEl = document.getElementById('lLockerNo');
 if (selEl) selEl.focus();
 return;
 }
-var memberId = textOf('lMember') || (findLocker(no) ? findLocker(no).memberId : '');
+var memberId = textOf('lMember') || (state.form.memberId || '') || (findLocker(no) ? findLocker(no).memberId : '');
 var months = textOf('lMonths') || '1';
 var memo = textOf('lMemo');
-var pin = textOf('lPin');
+var pinEl = document.getElementById('lPin');
+var pin = pinEl ? pinEl.value : null;
 var sp = splitValues('lPay');
 var pid = state.form.pendingId || '';
 var pay = pid ? {} : {
@@ -3718,6 +3729,20 @@ var h = '<h2>' + esc(m.name) + ' 락커 변경</h2><div class="sub">바꿀 락�
 for (var i = 0; i < ls.length; i++) {
 h += '<div class="mline"><span>' + ls[i].no + '번 (' + esc(ls[i].floor) + ' · ' + esc(ls[i].end) + '까지)</span>' +
 '<b><button class="pill" onclick="openLockerChangeModal(' + ls[i].no + ')">이 락커 변경</button></b></div>';
+}
+h += '<div class="modal-actions"><button onclick="closeModal()">닫기</button></div>';
+openModal(h);
+}
+function openLockerExtendPicker() {
+var m = findMember(state.memberId);
+if (!m) { showToast('회원을 먼저 선택해 주세요.', true); return; }
+var ls = lockersOfMember(m);
+if (!ls.length) { showToast('이 회원은 락커를 쓰고 있지 않습니다.', true); return; }
+if (ls.length === 1) { openLockerModal(ls[0].no); return; }
+var h = '<h2>' + esc(m.name) + ' 락커 연장</h2><div class="sub">연장할 락커를 고르세요. (락커 ' + ls.length + '칸 사용 중)</div>';
+for (var i = 0; i < ls.length; i++) {
+h += '<div class="mline"><span>' + ls[i].no + '번 (' + esc(ls[i].floor) + ' · ' + esc(ls[i].end) + '까지)</span>' +
+'<b><button class="pill blue" onclick="openLockerModal(' + ls[i].no + ')">이 락커 연장</button></b></div>';
 }
 h += '<div class="modal-actions"><button onclick="closeModal()">닫기</button></div>';
 openModal(h);
@@ -6934,6 +6959,7 @@ lockerRateOfFloor: lockerRateOfFloor,
 pendingLockersOfMember: pendingLockersOfMember,
 lockerPayTotal: lockerPayTotal,
 openLockerChangePicker: openLockerChangePicker,
+openLockerExtendPicker: openLockerExtendPicker,
 openLockerChangeModal: openLockerChangeModal,
 updateLockerChangeInfo: updateLockerChangeInfo,
 submitLockerChange: submitLockerChange,
