@@ -53,6 +53,18 @@
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
 
+### v10.33 실시간 동기화 (Supabase Realtime Broadcast) · 유휴 트래픽 절감
+
+- **무엇이 바뀌었나**: 다른 기기·탭이 저장하면 **즉시(1초 안)** 조용히 새로고침되고, 평소 확인 주기는 **관리자 8초 → 60초**, **키오스크 15초 → 60초**로 늘렸습니다. 유휴 상태 DB 요청이 약 **87%** 줄어듭니다.
+- **방송 (`GM.Sync`, `app-core.js`)**: Supabase Realtime WebSocket(`wss://<project>.supabase.co/realtime/v1/websocket?apikey=<anon>&vsn=1.0.0`)을 공식 `supabase-js` 없이 직접 연결해 공개 채널 **`realtime:gm-sync`** 에 `phx_join` 합니다(`broadcast { ack:false, self:false }, presence { enabled:false }`).
+  - **보낼 때**: `rpc()` 가 쓰기 RPC(조회 RPC 10개 `gm_get_admin_data`·`gm_kiosk_info`·`gm_kiosk_lookup`·`gm_check_pin`·`gm_membership_history`·`gm_num_history`·`gm_day_attendance`·`gm_export_all`·`gm_auto_extend_preview`·`gm_refund_preview` 제외)의 응답이 성공(`ok !== false`)하면 `{ type:'broadcast', event:'gm-changed', payload:{ ts, by, rpc } }` 를 방송합니다. 소켓이 아직 없거나 끊긴 순간에는 `POST /realtime/v1/api/broadcast` 로 대신 알립니다.
+  - **받을 때**: `gm-changed` 를 받으면 **250ms 디바운스** 후 구독자에게 알립니다. 관리자 `admin.html` 은 `refreshSilently()`(조용한 새로고침 — 열린 모달·입력 중 칸·스크롤 보존), 키오스크 `checkin.html` 은 `refreshInfo()`(상단 `이용중·오늘 출석` 만)를 돌립니다. 방송에는 회원 정보를 싣지 않고 타임스탬프만 실립니다.
+  - **자기 탭 제외**: `self:false` 라서 저장한 탭은 자기 방송으로 중복 새로고침하지 않습니다. 같은 브라우저의 다른 탭·다른 기기는 각자 소켓으로 받습니다.
+  - **끊김·실패 대비**: `onclose`/`phx_error` 시 2→4→8…→최대 60초 지수 백오프로 조용히 재연결하고 25초 하트비트를 보냅니다. 다시 붙으면 한 번 조용히 새로고침해 놓친 변경을 따라잡습니다. WebSocket 이 아예 없거나 막힌 환경에서는 오류 없이 **60초 폴백 폴링**만 돌아갑니다. 숨긴 탭(`document.hidden`)에서는 연결·폴링을 쉬고, 창을 다시 보면(`visibilitychange`·`focus`·`online`) 바로 재연결·새로고침합니다.
+  - **진단**: `GM.Sync.status()` → `{ started, joined, socket, retry, everJoined, subs, lastAt, lastKind, tabId, topic, event, debounceMs }`. `GM.Sync.subscribe(fn)` 은 구독 해제 함수를 돌려줍니다.
+- `admin.html`·`checkin.html` 은 `app-core.js?v=2` 로 캐시를 갱신합니다.
+- 스키마·DB 변경 없음(`realtime.messages` 정책도 건드리지 않음 — 공개 채널 방송은 anon 키만으로 동작). `gm_*` 데이터·RPC 는 그대로입니다.
+
 ### v10.32 락커 연장 — 연장 시작일·연장 후 종료일 수동 설정
 
 - **연장 모달(`openLockerModal` 사용 중/만료 락커 분기)**: `연장 시작일`(`#lExtStart`) · `연장 후 종료일`(`#lExtEnd`) 날짜 입력칸을 추가했습니다.
@@ -130,14 +142,15 @@
 - **회원 상세 달력 공휴일 표시**: `admin.html` 안에 자체 정적 `KR_HOLIDAYS`(2026-12~2028, 음력·대체공휴일) + `KR_FIXED_ANNUAL_HOLIDAYS`(매년 양력 8개)를 두고, 공휴일은 일요일과 같은 빨간색 숫자 + 붉은 배경 + 작은 라벨(예: `성탄절`·`설연휴`·`설 대체`)로 표시합니다. `title` 에도 날짜와 공휴일 이름이 붙고, 달력 범례에 `공휴일` 이 추가됩니다. 레슨 예약 앱 `holidays` 테이블과는 100% 분리(조회하지 않음).
 - **회원카드 `기본정보` 표**: `th` 를 112px `white-space:nowrap` 으로 고정해 `회원가입일`·`유효 수강권` 이 두 줄로 깨지지 않게 하고, 표를 `width:100%`·`table-layout:auto` 로 바꿔 `.mform` 폭에 꽉 채워 오른쪽 큰 빈칸을 없앴습니다. `주소`·`메모` 행은 `colspan="3"` 으로 표 끝까지 이어집니다. 달력(`.ccard`)은 데스크톱에서 `clamp(400px,25vw,440px)`(1280~1600 400px · 1920 440px)로 넓혔고, 모바일(≤900px)에서는 `th` 92px + `table-layout:fixed`(td padding 6px, 담당강사 select 100%)로 카드 밖으로 넘치지 않게 했습니다.
 
-### v10.22 자동 새로고침
+### v10.22 자동 새로고침 (v10.33 에서 주기 변경 — 아래 v10.33 참고)
 
-- **관리자 화면(`admin.html`)**: 화면이 보이고(`document.visibilityState === 'visible'`) PIN 잠금이 풀린 상태에서 **8초마다 `gm_get_admin_data`를 조용히 다시 받아** 바뀐 내용만 다시 그립니다. 창이 다시 활성화(`focus`)되거나 탭으로 돌아오면(`visibilitychange`) 바로 한 번 조용히 새로고침합니다.
+- **v10.33 부터 주기**: 관리자 **60초**(이전 8초), 키오스크 **60초**(이전 15초). 평소에는 이 주기로만 확인하고, 다른 기기·탭의 저장은 `gm-changed` 방송으로 즉시 반영합니다.
+- **관리자 화면(`admin.html`)**: 화면이 보이고(`document.visibilityState === 'visible'`) PIN 잠금이 풀린 상태에서 **60초마다**(v10.22~10.32 는 8초) `gm_get_admin_data`를 조용히 다시 받아 바뀐 내용만 다시 그립니다. 창이 다시 활성화(`focus`)되거나 탭으로 돌아오면(`visibilitychange`) 바로 한 번 조용히 새로고침합니다.
   - 로딩 표시(`불러오는 중…`)·토스트를 띄우지 않고, 동시 요청은 `inFlight` 로 막으며 화면이 숨겨져 있으면 건너뜁니다. 받은 데이터가 이전과 같으면 다시 그리지 않습니다.
   - **입력 방해 없음**: 열린 모달은 닫거나 내용을 덮어쓰지 않습니다. 입력 중인 검색칸·전달사항 메모·설정 칸·회원카드 담당강사 드롭다운·담당강사 탭 입력/체크박스는 보존합니다(담당강사 이름 수정 중에는 강사 목록을 다시 그리지 않음). 스크롤 위치도 유지합니다.
   - **`[개인예약]` 횟수권 내역 창**: 열려 있고 아직 입력하지 않았으면 `gm_num_history` 를 다시 받아 `방문시간`·출석 상태를 자동 갱신합니다. 한 글자라도 입력하기 시작하면 그 창은 건드리지 않습니다.
   - 키오스크 출석·다른 관리자 PC의 회원/매출/레슨 수정이 `방문중`·`오늘 출석`·회원 목록·`[개인예약]` 방문시간·레슨현황에 자동 반영됩니다.
-- **출석 키오스크(`checkin.html`)**: 15초마다, 그리고 화면으로 돌아오거나 창이 활성화되면 `gm_kiosk_info` 만 조용히 다시 받아 아카데미명·`이용중 N명 · 오늘 출석 M건`만 갱신합니다. 입력 중인 번호 4자리·회원/수강권 선택 화면·결과 팝업은 건드리지 않습니다.
+- **출석 키오스크(`checkin.html`)**: **60초마다**(v10.22~10.32 는 15초), 그리고 화면으로 돌아오거나 창이 활성화되면 `gm_kiosk_info` 만 조용히 다시 받아 아카데미명·`이용중 N명 · 오늘 출석 M건`만 갱신합니다. 입력 중인 번호 4자리·회원/수강권 선택 화면·결과 팝업은 건드리지 않습니다.
 
 ### v10.20 기능 반영
 

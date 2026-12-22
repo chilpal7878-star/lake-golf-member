@@ -156,7 +156,7 @@ body{
   <div class="rcard" id="resultCard"></div>
 </div>
 
-<script src="app-core.js?v=1"></script>
+<script src="app-core.js?v=2"></script>
 <script>
 /* ═══════════════════════════════════════════
    출석 키오스크 (태블릿 / 터치 모니터)
@@ -642,7 +642,8 @@ function renderInfo(res) {
 /* v10.22 — 상태 표시(아카데미명·이용중·오늘 출석)만 조용히 다시 받습니다.
    입력한 번호(kstate.keys)·선택 화면·결과창은 절대 건드리지 않습니다. */
 var kInfoInFlight = false;
-var KIOSK_INFO_MS = 15000;
+/* v10.33 — 다른 기기·탭이 저장하면 Realtime 방송으로 즉시 조용히 갱신, 평소 확인 주기는 15초 → 60초 */
+var KIOSK_INFO_MS = 60000;
 function refreshInfo() {
   if (kInfoInFlight || kstate.busy) return;
   if (typeof document !== 'undefined' && (document.hidden || (document.visibilityState && document.visibilityState !== 'visible'))) return;
@@ -675,6 +676,11 @@ function bootCheckin() {
     document.addEventListener('touchstart', unlockSpeech, true);
     document.addEventListener('mousedown', unlockSpeech, true);
     bootCheckin._tap = true;
+  }
+  /* v10.33 — 다른 기기·탭이 저장하면 즉시 상태 표시만 조용히 다시 받음 (입력 중 번호·화면은 보존) */
+  if (!bootCheckin._sync && window.GM && window.GM.Sync && window.GM.Sync.subscribe) {
+    window.GM.Sync.subscribe(function () { refreshInfo(); });
+    bootCheckin._sync = true;
   }
 }
 

@@ -57,10 +57,193 @@
           var msg = (data && (data.message || data.hint || data.error)) || ('요청 실패 (' + res.status + ')');
           throw new Error(msg);
         }
+        /* v10.33 — 쓰기 RPC가 성공하면 다른 기기·탭에 "바뀜" 방송을 보냅니다. */
+        if (!SYNC_READ_RPCS[name] && !(data && data.ok === false)) syncNotify(name);
         return data;
       });
     });
   }
+
+  /* ══════════════════════════════════════════════════════════════════════
+   *  실시간 동기화 (v10.33) — Supabase Realtime Broadcast · 채널 realtime:gm-sync
+   * ----------------------------------------------------------------------
+   *  · 쓰기 RPC(gm_*)가 성공하면 { event:'gm-changed' } 를 방송합니다.
+   *  · 다른 탭·기기가 그 방송을 받으면 250ms 디바운스 후 구독자에게 알려
+   *    화면이 기존의 조용한 새로고침(refreshSilently / refreshInfo)을 즉시 돌립니다.
+   *  · WebSocket 이 막히거나 끊기면 오류 없이 조용히 60초 폴링으로 대체합니다.
+   *  · 방송은 데이터를 싣지 않습니다(타임스탬프뿐). 회원 정보는 여전히 RPC 로만 읽습니다.
+   * ══════════════════════════════════════════════════════════════════════ */
+  var SYNC_TOPIC = 'realtime:gm-sync';
+  var SYNC_EVENT = 'gm-changed';
+  var SYNC_DEBOUNCE_MS = 250;
+  var SYNC_READ_RPCS = {
+    gm_get_admin_data: 1, gm_kiosk_info: 1, gm_kiosk_lookup: 1, gm_check_pin: 1,
+    gm_membership_history: 1, gm_num_history: 1, gm_day_attendance: 1, gm_export_all: 1,
+    gm_auto_extend_preview: 1, gm_refund_preview: 1
+  };
+  var _syncSubs = [];
+  var _syncWs = null;
+  var _syncJoined = false;
+  var _syncRef = 0;
+  var _syncHbTimer = null;
+  var _syncRetryTimer = null;
+  var _syncRetry = 0;
+  var _syncEverJoined = false;
+  var _syncFireTimer = null;
+  var _syncPending = null;
+  var _syncLastAt = 0;
+  var _syncLastKind = '';
+  var _syncStarted = false;
+  var _syncTabId = Math.random().toString(36).slice(2, 10);
+
+  function syncWsUrl() {
+    var base = String(SUPABASE_URL || '').replace(/^http/i, 'ws').replace(/\/+$/, '');
+    return base + '/realtime/v1/websocket?apikey=' + encodeURIComponent(SUPABASE_ANON_KEY) + '&vsn=1.0.0';
+  }
+  function syncSend(msg) {
+    if (!_syncWs || _syncWs.readyState !== 1) return false;
+    try { _syncWs.send(JSON.stringify(msg)); return true; } catch (e) { return false; }
+  }
+  function syncStopHeartbeat() {
+    if (_syncHbTimer) { clearInterval(_syncHbTimer); _syncHbTimer = null; }
+  }
+  function syncStartHeartbeat() {
+    syncStopHeartbeat();
+    _syncHbTimer = setInterval(function () {
+      if (!_syncJoined) return;
+      syncSend({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: 'hb' + (++_syncRef) });
+    }, 25000);
+  }
+  function syncHidden() {
+    return typeof document !== 'undefined' && (document.hidden || (document.visibilityState && document.visibilityState !== 'visible'));
+  }
+  function syncScheduleReconnect() {
+    if (_syncRetryTimer || syncHidden()) return;
+    var delay = Math.min(60000, 2000 * Math.pow(2, Math.min(_syncRetry, 5)));
+    _syncRetry++;
+    _syncRetryTimer = setTimeout(function () { _syncRetryTimer = null; syncConnect(); }, delay);
+  }
+  function syncConnect() {
+    if (typeof WebSocket !== 'function') return;
+    if (syncHidden()) return;
+    if (_syncWs && (_syncWs.readyState === 0 || _syncWs.readyState === 1)) return;
+    try {
+      _syncWs = new WebSocket(syncWsUrl());
+    } catch (e) {
+      _syncWs = null;
+      syncScheduleReconnect();
+      return;
+    }
+    var ws = _syncWs;
+    ws.onopen = function () {
+      if (ws !== _syncWs) return;
+      syncSend({ topic: SYNC_TOPIC, event: 'phx_join',
+        payload: { config: { broadcast: { ack: false, self: false }, presence: { enabled: false } } },
+        ref: 'j' + (++_syncRef) });
+    };
+    ws.onmessage = function (ev) {
+      if (ws !== _syncWs) return;
+      var m = null;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || !m.payload) return;
+      if (m.topic === SYNC_TOPIC && m.event === 'phx_reply') {
+        if (m.payload.status === 'ok') {
+          var was = _syncEverJoined;
+          _syncJoined = true;
+          _syncEverJoined = true;
+          _syncRetry = 0;
+          syncStartHeartbeat();
+          /* 끊겼다 다시 붙었으면 그동안 놓친 변경이 있는지 바로 확인 */
+          if (was) syncFire({ ts: Date.now(), reconnect: true });
+        } else {
+          try { ws.close(); } catch (e) {}
+        }
+        return;
+      }
+      if (m.topic === SYNC_TOPIC && m.event === 'broadcast') {
+        if (m.payload.event === SYNC_EVENT) syncFire(m.payload.payload || {});
+        return;
+      }
+      if (m.event === 'phx_error' || m.event === 'phx_close') {
+        _syncJoined = false;
+        try { ws.close(); } catch (e) {}
+      }
+    };
+    ws.onerror = function () { /* 조용히 무시 — onclose 가 재연결을 맡습니다 */ };
+    ws.onclose = function () {
+      if (ws !== _syncWs) return;
+      _syncJoined = false;
+      syncStopHeartbeat();
+      _syncWs = null;
+      syncScheduleReconnect();
+    };
+  }
+  function syncWake() {
+    if (syncHidden()) return;
+    if (_syncJoined) return;
+    if (_syncRetryTimer) { clearTimeout(_syncRetryTimer); _syncRetryTimer = null; }
+    if (_syncWs && (_syncWs.readyState === 0 || _syncWs.readyState === 1)) return;
+    syncConnect();
+  }
+  function syncFire(info) {
+    _syncPending = info || {};
+    if (_syncFireTimer) return;
+    _syncFireTimer = setTimeout(function () {
+      _syncFireTimer = null;
+      var evt = { ts: Date.now(), info: _syncPending || {} };
+      _syncLastAt = evt.ts;
+      for (var i = 0; i < _syncSubs.length; i++) {
+        try { _syncSubs[i](evt); } catch (e) {}
+      }
+    }, SYNC_DEBOUNCE_MS);
+  }
+  function syncNotify(rpcName) {
+    var msg = { ts: Date.now(), by: _syncTabId, rpc: String(rpcName || ''), v: 1033 };
+    _syncLastKind = 'send';
+    if (_syncJoined && syncSend({ topic: SYNC_TOPIC, event: 'broadcast',
+      payload: { type: 'broadcast', event: SYNC_EVENT, payload: msg }, ref: 'b' + (++_syncRef) })) return;
+    /* 소켓이 아직 없거나 끊긴 사이의 쓰기 — REST 방송으로 대신 알립니다(실패해도 조용히 무시) */
+    try {
+      var f = global.fetch || (typeof fetch === 'function' ? fetch : null);
+      if (!f) return;
+      var p = f(SUPABASE_URL + '/realtime/v1/api/broadcast', {
+        method: 'POST', keepalive: true,
+        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ topic: 'gm-sync', event: SYNC_EVENT, payload: msg }] })
+      });
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+  function syncSubscribe(cb) {
+    if (typeof cb !== 'function') return function () {};
+    _syncSubs.push(cb);
+    return function () {
+      var i = _syncSubs.indexOf(cb);
+      if (i >= 0) _syncSubs.splice(i, 1);
+    };
+  }
+  function syncStart() {
+    if (_syncStarted) return;
+    _syncStarted = true;
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) syncWake(); });
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('focus', function () { syncWake(); });
+      window.addEventListener('online', function () { syncWake(); });
+    }
+    syncConnect();
+  }
+  function syncStatus() {
+    return {
+      started: _syncStarted, joined: _syncJoined, socket: _syncWs ? _syncWs.readyState : -1,
+      retry: _syncRetry, everJoined: _syncEverJoined, subs: _syncSubs.length,
+      lastAt: _syncLastAt, lastKind: _syncLastKind, tabId: _syncTabId,
+      topic: SYNC_TOPIC, event: SYNC_EVENT, debounceMs: SYNC_DEBOUNCE_MS
+    };
+  }
+  /* 브라우저에서만 자동 시작 (WebSocket 없는 시험 환경은 그대로 대체 폴링) */
+  if (typeof document !== 'undefined' && typeof WebSocket === 'function') syncStart();
 
   /* ══════════════════════════════════════════════════════════════════════
    *  뷰 계산 — Code.gs v10.19 의 view 함수들을 그대로 옮겼습니다.
@@ -941,6 +1124,8 @@
     getPin: getPin, setPin: setPin, clearPin: clearPin,
     Server: { call: callAdmin },
     Kiosk: { call: callKiosk },
+    Sync: { subscribe: syncSubscribe, notify: syncNotify, connect: syncWake, status: syncStatus,
+      topic: SYNC_TOPIC, event: SYNC_EVENT, debounceMs: SYNC_DEBOUNCE_MS },
     Views: {
       buildAdminData: buildAdminData,
       membershipView: membershipView, memberView: memberView, productView: productView,
