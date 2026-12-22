@@ -1378,7 +1378,8 @@ end $$;
 
 -- ── 락커 배정 한 줄 (Code.gs assignLockerRow_) ───────────────────────────────
 drop function if exists public.gm_assign_locker_row(text, text, text, text, text);
-create or replace function public.gm_assign_locker_row(p_locker_no text, p_member_id text, p_months text, p_memo text, p_pin text, p_start_date text default null)
+drop function if exists public.gm_assign_locker_row(text, text, text, text, text, text);
+create or replace function public.gm_assign_locker_row(p_locker_no text, p_member_id text, p_months text, p_memo text, p_pin text, p_start_date text default null, p_end_date text default null)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -1389,7 +1390,8 @@ declare
   cur public.gm_locker_assign%rowtype; v_cur_found boolean := false;
   v_name text; v_floor text; v_rate numeric; v_mine int[]; v_mine_n int;
   v_month_count int; v_end text; v_amount numeric; v_slot int; v_start text; v_row_id text;
-  v_memo text; v_pin text; v_ms_name text; v_start_req text;
+  v_memo text; v_pin text; v_ms_name text; v_start_req text; v_end_req text;
+  v_is_extend boolean := false; v_renew_start text; v_period_start text;
 begin
   if v_no = 0 then return public.gm_fail('락커 번호를 선택해 주세요.'); end if;
   select * into m from public.gm_members where id = p_member_id;
@@ -1412,16 +1414,42 @@ begin
   end if;
   v_month_count := coalesce(nullif(round(public.gm_num(p_months))::int, 0), 1);
   v_start_req := public.gm_valid_ymd(coalesce(p_start_date, ''));
-  if v_start_req <> '' and (not v_cur_found or coalesce(cur.end_date, '') < v_today) then
-    -- 시작일을 명시하면(락커 후지정 결제 기간 등) 그 날부터 기간을 잡습니다.
-    v_start := v_start_req;
-    v_end := public.gm_add_days(v_start, v_month_count * 30 - 1);
-  elsif v_cur_found and coalesce(cur.end_date, '') >= v_today then
+  v_end_req := '';
+  if coalesce(public.gm_trim(p_end_date), '') <> '' then
+    v_end_req := public.gm_valid_ymd(p_end_date);
+    if v_end_req = '' then return public.gm_fail('종료일을 정확히 입력해 주세요.'); end if;
+  end if;
+  v_is_extend := v_cur_found and coalesce(cur.member_id, '') <> '' and cur.member_id = p_member_id;
+  if v_is_extend then
+    -- v10.32 락커 연장(같은 회원·같은 락커): 최초 시작일(start_date)은 유지하고 end_date만 새 종료일로 바꿉니다.
+    --   · 이번 연장 시작일 = p_start_date(지정) 또는 기존 종료일 다음 날(이미 만료됐어도 오늘로 점프하지 않음)
+    --   · 새 종료일 = p_end_date(수동 지정) 또는 연장 시작일 + 개월×30 − 1일
     v_start := coalesce(nullif(cur.start_date, ''), v_today);
-    v_end := public.gm_add_days(public.gm_add_days(cur.end_date, 1), v_month_count * 30 - 1);
+    v_renew_start := case when v_start_req <> '' then v_start_req
+                          else public.gm_add_days(coalesce(nullif(cur.end_date, ''), v_today), 1) end;
+    v_end := case when v_end_req <> '' then v_end_req
+                  else public.gm_add_days(v_renew_start, v_month_count * 30 - 1) end;
+    if v_end < v_renew_start then
+      return public.gm_fail('새 종료일(' || v_end || ')은 연장 시작일(' || v_renew_start || ')보다 먼저일 수 없습니다.');
+    end if;
+    v_period_start := v_renew_start;
+  elsif v_start_req <> '' then
+    -- 빈 락커/새 배정에 시작일을 명시한 경우(락커 후지정 결제 기간 등): 그 날부터 기간을 잡습니다.
+    v_start := v_start_req;
+    v_end := case when v_end_req <> '' then v_end_req
+                  else public.gm_add_days(v_start, v_month_count * 30 - 1) end;
+    if v_end < v_start then
+      return public.gm_fail('종료일(' || v_end || ')은 시작일(' || v_start || ')보다 먼저일 수 없습니다.');
+    end if;
+    v_period_start := v_start;
   else
     v_start := v_today;
-    v_end := public.gm_add_days(v_today, v_month_count * 30 - 1);
+    v_end := case when v_end_req <> '' then v_end_req
+                  else public.gm_add_days(v_today, v_month_count * 30 - 1) end;
+    if v_end < v_start then
+      return public.gm_fail('종료일(' || v_end || ')은 시작일(' || v_start || ')보다 먼저일 수 없습니다.');
+    end if;
+    v_period_start := v_start;
   end if;
   v_amount := v_rate * v_month_count;
   v_slot := case when v_cur_found then cur.slot else v_mine_n + 1 end;
@@ -1441,14 +1469,16 @@ begin
   v_ms_name := '락커 ' || coalesce(l.group_name, '') || ' ' || v_floor || ' ' || v_month_count || '개월';
   return jsonb_build_object('ok', true, 'no', v_no, 'memberId', p_member_id, 'name', coalesce(m.name, ''),
     'group', coalesce(l.group_name, ''), 'floor', v_floor, 'months', v_month_count, 'rate', v_rate,
-    'amount', v_amount, 'end', v_end, 'start', v_start, 'msName', v_ms_name, 'assignId', v_row_id);
+    'amount', v_amount, 'end', v_end, 'start', v_start, 'periodStart', v_period_start,
+    'renewStart', v_renew_start, 'isExtend', v_is_extend, 'msName', v_ms_name, 'assignId', v_row_id);
 end $$;
 
 -- ── 관리자: 락커 배정(+결제) (Code.gs assignLocker) ──────────────────────────
 --  · p_pending_id 를 주면 락커 후지정 결제 건을 사용해 추가결제 0원으로 번호만 배정합니다.
 drop function if exists public.gm_assign_locker(text, text, text, text, text, text, jsonb, text);
+drop function if exists public.gm_assign_locker(text, text, text, text, text, text, jsonb, text, text);
 create or replace function public.gm_assign_locker(
-  p_pin text, p_locker_no text, p_member_id text, p_months text, p_memo text default null, p_locker_pin text default null, p_pay jsonb default '{}'::jsonb, p_pending_id text default null, p_start_date text default null
+  p_pin text, p_locker_no text, p_member_id text, p_months text, p_memo text default null, p_locker_pin text default null, p_pay jsonb default '{}'::jsonb, p_pending_id text default null, p_start_date text default null, p_end_date text default null
 ) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare info jsonb; plan jsonb; pay jsonb := coalesce(p_pay, '{}'::jsonb);
@@ -1479,10 +1509,11 @@ begin
     end if;
     v_use_pend := true;
   end if;
-  info := public.gm_assign_locker_row(p_locker_no, p_member_id, p_months, p_memo, p_locker_pin, nullif(v_eff_start, ''));
+  info := public.gm_assign_locker_row(p_locker_no, p_member_id, p_months, p_memo, p_locker_pin, nullif(v_eff_start, ''),
+                                      case when v_use_pend then null else nullif(public.gm_trim(coalesce(p_end_date, '')), '') end);
   if not coalesce((info->>'ok')::boolean, false) then return info; end if;
   if v_use_pend then
-    if v_eff_start = '' then v_eff_start := coalesce(info->>'start', ''); end if;
+    if v_eff_start = '' then v_eff_start := coalesce(nullif(info->>'periodStart', ''), info->>'start', ''); end if;
     if v_eff_end = '' then v_eff_end := coalesce(info->>'end', ''); end if;
     if v_eff_end <> '' and coalesce(info->>'end', '') <> v_eff_end then
       update public.gm_locker_assign set end_date = v_eff_end where id = info->>'assignId';
@@ -1497,7 +1528,7 @@ begin
     update public.gm_sales
        set memo = case when coalesce(memo, '') = '' then '락커 후지정 → ' || (info->>'no') || '번 배정'
                        else memo || ' → ' || (info->>'no') || '번 배정' end,
-           period = public.gm_dot_range(info->>'start', info->>'end'),
+           period = public.gm_dot_range(v_eff_start, v_eff_end),
            membership_name = coalesce(nullif(info->>'msName', ''), membership_name)
      where id = pend.sale_id;
     perform public.gm_append_member_memo(p_member_id,
@@ -1519,10 +1550,12 @@ begin
   method := plan->>'method';
   v_sale_id := public.gm_add_sale(p_member_id, info->>'name', info->>'msName', '락커', method,
     amt, disc, unpaid, (info->>'no') || '번 락커', pay->>'payDate', coalesce(pay->>'teacher', ''), card, cash);
-  update public.gm_sales set period = public.gm_dot_range(info->>'start', info->>'end') where id = v_sale_id;
+  update public.gm_sales set period = public.gm_dot_range(coalesce(nullif(info->>'periodStart', ''), info->>'start'), info->>'end') where id = v_sale_id;
   return jsonb_build_object('ok', true,
     'message', (info->>'no') || '번 락커를 ' || (info->>'name') || ' 회원에게 배정했습니다. (~' || (info->>'end') || ')',
-    'lockerNo', (info->>'no')::int, 'end', info->>'end', 'amount', amt, 'method', method,
+    'lockerNo', (info->>'no')::int, 'end', info->>'end', 'start', coalesce(nullif(info->>'periodStart', ''), info->>'start'),
+    'periodStart', coalesce(nullif(info->>'periodStart', ''), info->>'start'), 'isExtend', coalesce((info->>'isExtend')::boolean, false),
+    'amount', amt, 'method', method,
     'cardAmount', card, 'cashAmount', cash, 'unpaid', unpaid);
 exception when sqlstate 'P0001' then
   return plan;
@@ -1950,7 +1983,7 @@ begin
       if not coalesce((v_info->>'ok')::boolean, false) then raise exception '%', coalesce(v_info->>'message', '락커를 배정하지 못했습니다.'); end if;
       v_sale_id := public.gm_add_sale(v_member_id, v_member_name, v_info->>'msName', '락커', p_plan->>'method',
         v_amt, (part->>'discount')::numeric, v_unpaid, (v_info->>'no') || '번 락커', v_pay_date, v_pay_teacher, v_card, v_cash);
-      update public.gm_sales set period = public.gm_dot_range(v_info->>'start', v_info->>'end') where id = v_sale_id;
+      update public.gm_sales set period = public.gm_dot_range(coalesce(nullif(v_info->>'periodStart', ''), v_info->>'start'), v_info->>'end') where id = v_sale_id;
       v_lockers := v_lockers || jsonb_build_array(jsonb_build_object('no', (v_info->>'no')::int, 'floor', v_info->>'floor',
         'end', v_info->>'end', 'amount', v_amt));
       v_created := v_created || jsonb_build_array(jsonb_build_object('type','locker','no',(v_info->>'no')::int,'name',v_info->>'msName','amount',v_amt));
@@ -4075,8 +4108,8 @@ revoke all on function public.gm_alert_log(text, text, text, text, text) from pu
 revoke all on function public.gm_append_line(text, text) from public, anon, authenticated;
 revoke all on function public.gm_append_member_memo(text, text) from public, anon, authenticated;
 revoke all on function public.gm_apply_hold_release(text, text, boolean, text, text) from public, anon, authenticated;
-revoke all on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text, text) from public, anon, authenticated;
-revoke all on function public.gm_assign_locker_row(text, text, text, text, text, text) from public, anon, authenticated;
+revoke all on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text, text, text) from public, anon, authenticated;
+revoke all on function public.gm_assign_locker_row(text, text, text, text, text, text, text) from public, anon, authenticated;
 revoke all on function public.gm_assign_teacher(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.gm_attendance_view_json(public.gm_attendance) from public, anon, authenticated;
 revoke all on function public.gm_auto_extend_preview(jsonb) from public, anon, authenticated;
@@ -4197,7 +4230,7 @@ grant execute on function public.gm_add_cash_entry(text, jsonb) to anon, authent
 grant execute on function public.gm_add_membership(text, text, jsonb) to anon, authenticated;
 grant execute on function public.gm_add_teacher(text, text) to anon, authenticated;
 grant execute on function public.gm_adjust_remain(text, text, text, text) to anon, authenticated;
-grant execute on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text, text) to anon, authenticated;
+grant execute on function public.gm_assign_locker(text, text, text, text, text, text, jsonb, text, text, text) to anon, authenticated;
 grant execute on function public.gm_assign_teacher(text, text, jsonb) to anon, authenticated;
 grant execute on function public.gm_auto_extend_preview(jsonb) to anon, authenticated;
 grant execute on function public.gm_batch_extend(text, jsonb) to anon, authenticated;

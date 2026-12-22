@@ -53,6 +53,21 @@
 - 키오스크(공개): `gm_kiosk_info` · `gm_kiosk_lookup` · `gm_kiosk_checkin`
   - `gm_kiosk_checkin` 응답에 **v10.19 레슨 남은횟수 · 오늘 레슨 예약** (`lessonRemainText` · `lessonPasses` · `lessonBookings` · `lessonBookingText`)을 포함합니다. 회원관리 DB(`gm_memberships` / `gm_attendance`)만 읽습니다.
 
+### v10.32 락커 연장 — 연장 시작일·연장 후 종료일 수동 설정
+
+- **연장 모달(`openLockerModal` 사용 중/만료 락커 분기)**: `연장 시작일`(`#lExtStart`) · `연장 후 종료일`(`#lExtEnd`) 날짜 입력칸을 추가했습니다.
+  - `연장 시작일` 기본값은 **기존 만료일 + 1일**입니다(이미 만료된 락커여도 오늘로 점프하지 않고 만료일 다음 날부터 이어 붙임 — 예: 만료일 `2026-12-10` → 기본 `2026-12-11`).
+  - `연장 후 종료일`은 `연장 시작일 + 개월×30 − 1일`로 자동 계산되고, `연장 시작일`·`연장 기간`을 바꾸면 다시 계산됩니다. 날짜를 직접 고쳐 수동 종료일로 지정할 수도 있으며(`extEndManual`), 다시 `연장 기간`을 바꾸면 자동 계산으로 돌아갑니다.
+  - 안내문: `기존 만료일(2026-12-10) 다음날부터 이어 붙입니다. 날짜는 직접 수정할 수 있습니다.`
+  - `연장 요금`은 기존처럼 `월 요금 × 선택 개월 수`입니다.
+- **서버(`gm_assign_locker` · `gm_assign_locker_row`)**: 선택 인자 `p_end_date`를 추가했습니다(기존 호출은 그대로 동작).
+  - 같은 회원·같은 락커 연장 시 락커 배정 행의 최초 `start_date`는 유지하고 `end_date`만 새 종료일로 바꿉니다.
+  - 이번 연장 시작일 = `p_start_date`(지정값) 또는 **기존 `end_date` + 1일**(이미 만료돼도 오늘로 점프하지 않음).
+  - 새 종료일 = `p_end_date`(지정값, `연장 시작일` 이상이어야 함) 또는 `연장 시작일 + months×30 − 1일`. `p_end_date`가 날짜 형식이 아니거나 시작일보다 빠르면 거부합니다.
+  - `gm_sales.period` 에는 이번 연장 기간 **`연장 시작일 ~ 새 종료일`** 을 저장합니다(예: `2026.12.11~2027.01.09`). 빈 락커 신규 배정·락커 후지정 배정은 기존과 같습니다.
+  - `app-core.js` `assignLocker` 가 9번째 인자(`args[8]`)를 `p_end_date` 로 넘깁니다.
+- 삭제·교체된 옛 시그니처: `gm_assign_locker(text×6, jsonb, text, text)` → `(..., text, text, text)` (10인자), `gm_assign_locker_row(text×6)` → `(text×7)` (7인자). 권한 블록도 새 시그니처로 맞췄습니다.
+
 ### v10.31 락커 연장 요금 버그 수정 · 회원카드 `연장` 버튼
 
 - **사용 중 락커 모달(`openLockerModal`) 버그 수정**: 락커현황판에서 사용 중 락커를 열 때 `state.form`을 초기화하지 않아 `연장 요금`에 `빈 락커를 선택하면 요금이 여기에 표시됩니다.`가 뜨고 저장이 깨지던 문제를 고쳤습니다. 이제 `state.form = { mode:'locker', lockerNo, pickLocker:false, memberId, isExtend:true, months:1, paymentMethod:'카드', pendingId:'' }`로 초기화합니다.

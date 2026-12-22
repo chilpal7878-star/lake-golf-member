@@ -3578,17 +3578,21 @@ onLockerMemberChange();
 refreshLockerPay();
 return;
 }
-state.form = { mode: 'locker', lockerNo: Number(no), pickLocker: false, memberId: l.memberId, isExtend: true, months: 1, paymentMethod: '카드', pendingId: '' };
+state.form = { mode: 'locker', lockerNo: Number(no), pickLocker: false, memberId: l.memberId, isExtend: true, months: 1, paymentMethod: '카드', pendingId: '', extEndManual: false };
+var extStart0 = lockerExtendStartDefault(l);
+var extEnd0 = addDaysUi(extStart0, 30 - 1) || '';
 var html2 = '<h2>' + no + '번 락커 · ' + esc(l.name) + '</h2>' +
 '<div class="sub">' + esc(l.group) + ' ' + esc(l.zone) + '구역 · ' + esc(l.floor) + ' · ' + esc(l.start) + ' ~ ' + esc(l.end) + (l.daysLeft !== null ? (l.daysLeft < 0 ? ' (만료일 지남)' : ' (D-' + l.daysLeft + ')') : '') + ' · ' + (l.state === '만료' ? '<b style="color:#b91c1c">만료</b>' : esc(l.state)) + '</div>' +
 '<div class="mline"><span>회원번호</span><b>' + esc(l.memberNo) + '</b></div>' +
 '<div class="mline"><span>메모</span><b>' + (l.memo ? esc(l.memo) : '-') + '</b></div>' +
-'<div class="row2"><div class="field"><label>연장 기간</label><select id="lMonths" onchange="refreshLockerPay()">' + monthOptions(1) + '</select></div>' +
+'<div class="row2"><div class="field"><label>연장 기간</label><select id="lMonths" onchange="onLockerExtMonthsChange()">' + monthOptions(1) + '</select></div>' +
 '<div class="field"><label>메모</label><input id="lMemo" type="text" value="' + esc(l.memo) + '"></div></div>' +
+'<div class="row2"><div class="field"><label>연장 시작일</label><input type="date" id="lExtStart" value="' + esc(extStart0) + '" onchange="onLockerExtStartChange()"></div>' +
+'<div class="field"><label>연장 후 종료일</label><input type="date" id="lExtEnd" value="' + esc(extEnd0) + '" onchange="onLockerExtEndChange()"></div></div>' +
+'<div class="hint" id="lExtDateHint">기존 만료일(' + esc(l.end || '-') + ') 다음날부터 이어 붙입니다. 날짜는 직접 수정할 수 있습니다.</div>' +
 '<div class="field"><label>결제</label>' + paySegHtml('lPay', '카드') + '</div>' +
 '<div id="lPaySplitBox"></div>' +
 '<div class="mline"><span>연장 요금</span><b id="lPayAmount"></b></div>' +
-'<div class="mline"><span>연장 후 종료일</span><b id="lExtendEnd"></b></div>' +
 '<div class="modal-actions"><button onclick="closeModal()">닫기</button>' +
 '<button class="warn" onclick="submitLockerRelease()">반납</button>' +
 '<button class="pick" onclick="openLockerChangeModal(' + no + ')">락커 변경</button>' +
@@ -3644,10 +3648,26 @@ if (pb) pb.style.display = '';
 }
 refreshLockerPay();
 }
+function lockerExtendStartDefault(l) {
+var e = (l && l.end) ? String(l.end) : '';
+return e ? addDaysUi(e, 1) : todayStr();
+}
+function onLockerExtStartChange() {
+if (!state.form || !state.form.isExtend) return;
+state.form.extEndManual = false;
+refreshLockerPay();
+}
+function onLockerExtEndChange() {
+if (!state.form || !state.form.isExtend) return;
+state.form.extEndManual = true;
+refreshLockerPay();
+}
+function onLockerExtMonthsChange() {
+if (state.form && state.form.isExtend) state.form.extEndManual = false;
+refreshLockerPay();
+}
 function refreshLockerPay() {
 var amtEl = document.getElementById('lPayAmount');
-var endEl = document.getElementById('lExtendEnd');
-if (endEl) endEl.innerHTML = '';
 var pid = state.form && state.form.pendingId;
 var months = Number(textOf('lMonths') || 1) || 1;
 if (pid) {
@@ -3665,11 +3685,14 @@ return;
 }
 var total = lockerPayTotal();
 if (amtEl) amtEl.innerHTML = '월 ' + comma(l.rate) + '원 × ' + months + '개월 = ' + won(total);
-if (endEl && state.form.isExtend) {
-var today = todayStr();
-var fromFuture = !!(l.end && l.end >= today);
-var newEnd = fromFuture ? addDaysUi(l.end, months * 30) : addDaysUi(today, months * 30 - 1);
-endEl.innerHTML = newEnd ? (dotDate(newEnd) + ' <small class="muted">(' + (fromFuture ? dotDate(l.end) + ' + ' + months + '개월' : '오늘부터 ' + months + '개월') + ')</small>') : '-';
+if (state.form.isExtend) {
+var startEl = document.getElementById('lExtStart');
+var endEl = document.getElementById('lExtEnd');
+if (startEl && endEl) {
+var st = startEl.value || lockerExtendStartDefault(l);
+if (!startEl.value) startEl.value = st;
+if (!state.form.extEndManual || !endEl.value) endEl.value = addDaysUi(st, months * 30 - 1) || '';
+}
 }
 syncSplitBox('lPay', total);
 }
@@ -3687,6 +3710,14 @@ var months = textOf('lMonths') || '1';
 var memo = textOf('lMemo');
 var pinEl = document.getElementById('lPin');
 var pin = pinEl ? pinEl.value : null;
+var extStart = '', extEnd = '';
+if (state.form.isExtend) {
+extStart = textOf('lExtStart');
+extEnd = textOf('lExtEnd');
+if (!extStart) { showToast('연장 시작일을 입력해 주세요.', true); return; }
+if (!extEnd) { showToast('연장 후 종료일을 입력해 주세요.', true); return; }
+if (extEnd < extStart) { showToast('연장 후 종료일은 연장 시작일보다 먼저일 수 없습니다.', true); return; }
+}
 var sp = splitValues('lPay');
 var pid = state.form.pendingId || '';
 var pay = pid ? {} : {
@@ -3695,7 +3726,7 @@ cardAmount: sp.cardAmount,
 cashAmount: sp.cashAmount
 };
 setBusy(true);
-callServer('assignLocker', [no, memberId, months, memo, pin, pay, pid || null], function (res) {
+callServer('assignLocker', [no, memberId, months, memo, pin, pay, pid || null, extStart || null, extEnd || null], function (res) {
 setBusy(false);
 if (!res || !res.ok) { showToast((res && res.message) || '배정하지 못했습니다.', true); return; }
 closeModal(); showToast(res.message); loadAll();
