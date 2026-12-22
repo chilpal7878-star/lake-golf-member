@@ -2326,6 +2326,9 @@ return null;
 }
 function saleScope(m, s) {
 if (s.kind === '락커') {
+/* v10.32: 매출에 저장된 기간(연장 결제면 연장 시작일~새 종료일)을 우선 표시하고, 없으면 락커 배정 기간을 씁니다. */
+var pd = lockerPeriodDates(s);
+if (pd) return dotDate(pd.start) + ' ~ ' + dotDate(pd.end);
 var ls = lockersOfMember(m);
 var memoNo = String(String(s.memo).replace(/[^0-9]/g, ''));
 for (var i = 0; i < ls.length; i++) {
@@ -2333,8 +2336,6 @@ if (String(ls[i].no) === memoNo) {
 return dotDate(ls[i].start) + ' ~ ' + dotDate(ls[i].end);
 }
 }
-var pd = lockerPeriodDates(s);
-if (pd) return dotDate(pd.start) + ' ~ ' + dotDate(pd.end);
 return '-';
 }
 for (var j = 0; j < m.memberships.length; j++) {

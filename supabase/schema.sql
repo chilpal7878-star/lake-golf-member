@@ -1509,6 +1509,10 @@ begin
     end if;
     v_use_pend := true;
   end if;
+  if not v_use_pend then
+    -- v10.32 일반 배정·연장에도 p_start_date(이번 연장 시작일)를 그대로 넘깁니다.
+    v_eff_start := public.gm_valid_ymd(coalesce(p_start_date, ''));
+  end if;
   info := public.gm_assign_locker_row(p_locker_no, p_member_id, p_months, p_memo, p_locker_pin, nullif(v_eff_start, ''),
                                       case when v_use_pend then null else nullif(public.gm_trim(coalesce(p_end_date, '')), '') end);
   if not coalesce((info->>'ok')::boolean, false) then return info; end if;
